@@ -1,0 +1,107 @@
+import SwiftUI
+
+struct ComparisonView: View {
+    @ObservedObject var store: PhotoStore
+    let ids: [UUID]
+    let onClose: () -> Void
+    @UIState private var zoom = 1.0
+    @UIState private var pan = CGSize.zero
+    @UIState private var allInRow = false
+
+    private var photos: [Photo] { ids.compactMap { id in store.photos.first { $0.id == id } } }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                Button(action: onClose) { Label("Zur Galerie", systemImage: "chevron.left") }
+                    .keyboardShortcut(.cancelAction)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Bilder vergleichen").font(.title2.weight(.semibold))
+                    Text("\(photos.count) Bilder · Zoom und Position synchronisiert").font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 6)
+                if photos.count > 2 {
+                    Picker("Anordnung", selection: $allInRow) {
+                        Label("Raster", systemImage: "square.grid.2x2").tag(false)
+                        Label("Reihe", systemImage: "rectangle.split.3x1").tag(true)
+                    }.pickerStyle(.segmented).labelsHidden().fixedSize()
+                }
+                Button("Einpassen") { zoom = 1; pan = .zero }
+                Image(systemName: "minus.magnifyingglass").foregroundStyle(.secondary)
+                Slider(value: $zoom, in: 1...4).frame(width: 135).help("Alle Bilder gemeinsam zoomen")
+                Image(systemName: "plus.magnifyingglass").foregroundStyle(.secondary)
+                Text("\(Int(zoom * 100)) %").font(.callout.monospacedDigit()).frame(width: 54)
+                Button { store.requestSavePhotos(Set(ids)) } label: { Label("Auswahl speichern", systemImage: "checkmark") }
+                    .buttonStyle(.borderedProminent).disabled(!photos.contains(where: \.dirty) || store.busy)
+            }.padding(12).background(.bar)
+            Divider()
+            GeometryReader { geometry in
+                let columns = allInRow ? max(1, photos.count) : min(2, max(1, photos.count))
+                let rows = max(1, Int(ceil(Double(photos.count) / Double(columns))))
+                let spacing: CGFloat = 8
+                let padding: CGFloat = 8
+                let cardHeight = max(100, (geometry.size.height - 2 * padding - CGFloat(rows - 1) * spacing) / CGFloat(rows))
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: spacing), count: columns), spacing: spacing) {
+                    ForEach(photos) { photo in
+                        VStack(spacing: 6) {
+                            HStack {
+                                Text(photo.url.lastPathComponent).font(.callout.weight(.medium)).lineLimit(1)
+                                Spacer()
+                                if photo.dirty { Circle().fill(Color.accentColor).frame(width: 6, height: 6).help("Ungespeicherte Änderung") }
+                            }
+                            SynchronizedPhoto(url: photo.url, zoom: $zoom, pan: $pan)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            HStack {
+                                Text([photo.draft[.shutter], photo.draft[.aperture].isEmpty ? "" : "f/\(photo.draft[.aperture])", photo.draft[.iso].isEmpty ? "" : "ISO \(photo.draft[.iso])"].filter { !$0.isEmpty }.joined(separator: " · "))
+                                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                Spacer(minLength: 4)
+                                RatingButtons(rating: photo.draft.rating, favorite: photo.draft.isFavorite, compact: true,
+                                    onRate: { store.setRating($0, for: [photo.id]) }, onFavorite: { store.toggleFavorites(for: [photo.id]) })
+                                    .disabled(store.busy)
+                            }
+                        }
+                        .padding(8)
+                        .frame(height: cardHeight)
+                        .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 8))
+                    }
+                }.padding(padding)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onChange(of: zoom) { _, value in
+            let limit = (value - 1) / 2
+            pan = CGSize(width: min(limit, max(-limit, pan.width)), height: min(limit, max(-limit, pan.height)))
+        }
+    }
+}
+
+private struct SynchronizedPhoto: View {
+    let url: URL
+    @Binding var zoom: Double
+    @Binding var pan: CGSize
+    @UIState private var dragStart: CGSize?
+    @UIState private var zoomStart: Double?
+
+    var body: some View {
+        GeometryReader { geometry in
+            PhotoThumbnail(url: url, size: max(geometry.size.width, geometry.size.height) * zoom)
+                .frame(width: geometry.size.width, height: geometry.size.height)
+                .scaleEffect(zoom)
+                .offset(x: pan.width * geometry.size.width, y: pan.height * geometry.size.height)
+                .frame(width: geometry.size.width, height: geometry.size.height)
+                .clipped()
+                .contentShape(Rectangle())
+                .gesture(DragGesture().onChanged { value in
+                    if dragStart == nil { dragStart = pan }
+                    guard let dragStart, geometry.size.width > 0, geometry.size.height > 0 else { return }
+                    let limit = (zoom - 1) / 2
+                    pan = CGSize(width: min(limit, max(-limit, dragStart.width + value.translation.width / geometry.size.width)),
+                                 height: min(limit, max(-limit, dragStart.height + value.translation.height / geometry.size.height)))
+                }.onEnded { _ in dragStart = nil })
+                .simultaneousGesture(MagnifyGesture().onChanged { value in
+                    if zoomStart == nil { zoomStart = zoom }
+                    zoom = min(4, max(1, (zoomStart ?? zoom) * value.magnification))
+                }.onEnded { _ in zoomStart = nil })
+        }.clipShape(RoundedRectangle(cornerRadius: 7))
+    }
+}

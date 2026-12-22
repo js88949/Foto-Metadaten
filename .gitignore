@@ -1,0 +1,18 @@
+# Generated Mac app and build/test output
+/build/
+/.build/
+/DerivedData/
+*.app/
+*.dmg
+*.zip
+
+# Xcode and macOS user settings
+.DS_Store
+*.xcuserstate
+xcuserdata/
+
+# Local configuration and temporary files
+.env
+.env.*
+*.swp
+*.tmp

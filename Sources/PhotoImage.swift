@@ -10,24 +10,26 @@ struct PhotoImageRequest: Hashable, Sendable {
     let url: URL
     let pixelSize: Int
     let revision: Int
+    let decodeRaw: Bool
 
-    init(url: URL, points: CGFloat, scale: CGFloat, revision: Int = 0) {
+    init(url: URL, points: CGFloat, scale: CGFloat, revision: Int = 0, decodeRaw: Bool = false) {
         let scaled = points * scale
         let requested = scaled.isFinite ? max(1, Int(min(8192, ceil(scaled)))) : 512
-        self.init(url: url, pixelSize: Self.sizes.first(where: { $0 >= requested }) ?? 8192, revision: revision)
+        self.init(url: url, pixelSize: Self.sizes.first(where: { $0 >= requested }) ?? 8192, revision: revision, decodeRaw: decodeRaw)
     }
 
-    private init(url: URL, pixelSize: Int, revision: Int) {
+    private init(url: URL, pixelSize: Int, revision: Int, decodeRaw: Bool) {
         self.url = url
         self.pixelSize = pixelSize
         self.revision = revision
+        self.decodeRaw = decodeRaw
     }
 
     func resizing(to size: Int) -> PhotoImageRequest {
-        PhotoImageRequest(url: url, pixelSize: size, revision: revision)
+        PhotoImageRequest(url: url, pixelSize: size, revision: revision, decodeRaw: decodeRaw)
     }
 
-    var cacheKey: NSString { "\(revision)|\(pixelSize)|\(url.path)" as NSString }
+    var cacheKey: NSString { "\(revision)|\(decodeRaw)|\(pixelSize)|\(url.path)" as NSString }
     var isThumbnail: Bool { pixelSize <= 768 }
 }
 
@@ -145,7 +147,8 @@ actor PhotoImageLoader {
         let width = properties?[kCGImagePropertyPixelWidth] as? Int ?? request.pixelSize
         let height = properties?[kCGImagePropertyPixelHeight] as? Int ?? request.pixelSize
         guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailFromImageAlways: request.decodeRaw || !PhotoFiles.isRaw(request.url) || request.pixelSize > 2048,
+            kCGImageSourceCreateThumbnailFromImageIfAbsent: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceThumbnailMaxPixelSize: request.pixelSize,
             kCGImageSourceShouldCacheImmediately: true
@@ -168,17 +171,18 @@ extension EnvironmentValues {
 struct PhotoThumbnail: View {
     let url: URL
     let size: CGFloat
+    var decodeRaw = false
     @Environment(\.displayScale) private var displayScale
     @Environment(\.photoImageRevision) private var revision
     @UIState private var displayed: LoadedPhotoImage?
     @UIState private var displayedRequest: PhotoImageRequest?
 
     private var request: PhotoImageRequest {
-        PhotoImageRequest(url: url, points: size, scale: displayScale, revision: revision)
+        PhotoImageRequest(url: url, points: size, scale: displayScale, revision: revision, decodeRaw: decodeRaw)
     }
 
     private var currentImage: LoadedPhotoImage? {
-        guard displayedRequest?.url == url, displayedRequest?.revision == revision else { return nil }
+        guard displayedRequest?.url == url, displayedRequest?.revision == revision, displayedRequest?.decodeRaw == decodeRaw else { return nil }
         return displayed
     }
 

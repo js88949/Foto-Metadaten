@@ -103,6 +103,9 @@ struct Photo: Identifiable {
     var original: Metadata
     var draft: Metadata
     var error: String? = nil
+    var rawPartner: URL?
+    var isRaw: Bool { PhotoFiles.isRaw(url) }
+    var canRename: Bool { !isRaw && rawPartner == nil }
     var dirty: Bool { original != draft }
 
     static let reviewFields: [Field] = [.rating, .favorite]
@@ -119,6 +122,7 @@ struct Photo: Identifiable {
     init(id: UUID = UUID(), url: URL, metadata: Metadata) {
         self.id = id
         self.url = url
+        self.rawPartner = PhotoFiles.isRaw(url) ? nil : PhotoFiles.partner(of: url)
         self.original = metadata
         self.draft = metadata
     }
@@ -241,6 +245,7 @@ struct ExifTool {
                 }
                 let tags = sidecar["Subject"] as? [String] ?? (sidecar["Subject"] as? String).map { [$0] } ?? []
                 if tags.contains("Favorit") { metadata[.favorite] = "1" }
+                else if PhotoFiles.isRaw(url) { metadata[.favorite] = "" }
             }
             var photo = Photo(url: url, metadata: metadata)
             if let readError = row["Error"] as? String { photo.error = readError }
@@ -286,6 +291,9 @@ struct ExifTool {
             try manager.copyItem(at: sidecar, to: stage)
             let rating = photo.original[.rating].isEmpty ? "0" : photo.original[.rating]
             args = ["-overwrite_original", "-XMP-xmp:Rating=\(rating)", "-XMP-dc:Subject-=Favorit"] + (photo.original.isFavorite ? ["-XMP-dc:Subject+=Favorit"] : []) + [stage.path]
+        } else if photo.isRaw {
+            args = ["-o", stage.path, "-XMP-xmp:Rating=\(photo.original.rating)"] +
+                (photo.original.isFavorite ? ["-XMP-dc:Subject+=Favorit"] : [])
         } else {
             // Keep the new companion focused on interoperable ratings, labels and tags.
             // GPS, dates and descriptions remain authoritative in the image itself.
@@ -382,6 +390,18 @@ struct ExifTool {
     }
 
     func save(_ photo: Photo, backup: Bool, forceReview: Bool = false) throws -> Photo {
+        if photo.isRaw {
+            var saved = photo
+            guard photo.draft == photo.reviewEdit.draft else {
+                throw MetadataError("Für RAF sind nur Sterne und Favoriten verfügbar.")
+            }
+            if photo.dirty || forceReview {
+                saved.original = photo.draft
+                try syncReviewSidecar(saved)
+                saved.error = nil
+            }
+            return saved
+        }
         var remaining = photo
         let review = photo.reviewEdit
         if review.dirty || forceReview {
@@ -400,6 +420,9 @@ struct ExifTool {
         let fileManager = FileManager.default
         let destination = try destination(for: photo)
         let renamed = destination.path != photo.url.path
+        if renamed && (photo.rawPartner != nil || PhotoFiles.partner(of: photo.url) != nil || PhotoFiles.partner(of: destination) != nil) {
+            throw MetadataError("Umbenennen ist für JPEG-RAF-Paare derzeit deaktiviert.")
+        }
         if renamed && fileManager.fileExists(atPath: destination.path) {
             throw MetadataError("Dateiname bereits vorhanden: \(destination.lastPathComponent)")
         }

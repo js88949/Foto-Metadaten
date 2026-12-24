@@ -7,15 +7,11 @@ enum GalleryMode: String, CaseIterable, Identifiable {
     var icon: String { self == .grid ? "square.grid.2x2" : "photo" }
 }
 
-enum GallerySort: String, CaseIterable, Identifiable {
-    case filename = "Dateiname", date = "Aufnahmedatum", rating = "Bewertung"
-    var id: String { rawValue }
-}
-
 struct RatingButtons: View {
     let rating: Int
     let favorite: Bool
     var compact = false
+    var final = false
     var onRate: (Int) -> Void
     var onFavorite: () -> Void
 
@@ -24,7 +20,7 @@ struct RatingButtons: View {
             ForEach(1...5, id: \.self) { value in
                 Button { onRate(rating == value ? 0 : value) } label: {
                     Image(systemName: value <= rating ? "star.fill" : "star")
-                        .foregroundStyle(value <= rating ? Color.yellow : Color.secondary)
+                        .foregroundStyle(value <= rating ? (final ? Color.orange : Color.yellow) : Color.secondary)
                         .font(compact ? .caption : .body)
                         .frame(minWidth: compact ? 13 : 20, minHeight: 20)
                 }
@@ -32,12 +28,14 @@ struct RatingButtons: View {
                 .accessibilityLabel("\(value) Sterne")
                 .help(rating == value ? "Bewertung entfernen" : "\(value) Sterne vergeben")
             }
-            Button(action: onFavorite) {
-                Image(systemName: favorite ? "heart.fill" : "heart")
-                    .foregroundStyle(favorite ? Color.red : Color.secondary)
-                    .font(compact ? .caption : .body)
-                    .frame(minWidth: compact ? 20 : 26, minHeight: 20)
-            }.buttonStyle(.plain).accessibilityLabel(favorite ? "Favorit entfernen" : "Als Favorit markieren")
+            if !final {
+                Button(action: onFavorite) {
+                    Image(systemName: favorite ? "heart.fill" : "heart")
+                        .foregroundStyle(favorite ? Color.red : Color.secondary)
+                        .font(compact ? .caption : .body)
+                        .frame(minWidth: compact ? 20 : 26, minHeight: 20)
+                }.buttonStyle(.plain).accessibilityLabel(favorite ? "Favorit entfernen" : "Als Favorit markieren")
+            }
         }
     }
 }
@@ -61,16 +59,33 @@ struct GalleryView: View {
     }
 
     private func keyAction(_ key: KeyPress, columns: Int) -> KeyPress.Result {
+        if key.modifiers == [.command, .option], key.characters.lowercased() == "v" {
+            guard let folder = store.activeFolder else { return .ignored }
+            store.pasteFiles(into: folder, move: true)
+            return .handled
+        }
+        if key.modifiers == .command {
+            switch key.characters.lowercased() {
+            case "c":
+                store.copyFiles(photos.filter { store.selectedIDs.contains($0.id) }.map(\.url))
+                return .handled
+            case "v":
+                guard let folder = store.activeFolder else { return .ignored }
+                store.pasteFiles(into: folder)
+                return .handled
+            default: break
+            }
+        }
         if key.modifiers.contains(.command), key.characters.lowercased() == "a" {
             store.selectAll(order: order)
             return .handled
         }
         if key.modifiers.isEmpty {
             if let rating = Int(key.characters), (0...5).contains(rating) {
-                store.setRating(rating, for: store.selectedIDs)
+                store.rate(rating, for: store.selectedIDs)
                 return .handled
             }
-            if key.characters.lowercased() == "f" {
+            if key.characters.lowercased() == "f", store.finalRound == nil {
                 store.toggleFavorites(for: store.selectedIDs)
                 return .handled
             }
@@ -154,7 +169,7 @@ struct GalleryView: View {
             ScrollView {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: thumbnailSize), spacing: 10)], spacing: 10) {
                     ForEach(photos) { photo in
-                        GalleryTile(store: store, photo: photo, thumbnailSize: thumbnailSize, selected: store.selectedIDs.contains(photo.id), active: store.selection == photo.id, select: { select(photo.id) })
+                        GalleryTile(store: store, photo: photo, score: store.finalRound == nil ? nil : store.displayedRating(photo), thumbnailSize: thumbnailSize, selected: store.selectedIDs.contains(photo.id), active: store.selection == photo.id, select: { select(photo.id) })
                             .onTapGesture(count: 2) { store.selectPhoto(photo.id, order: order); mode = .single; galleryFocused = true }
                             .id(photo.id)
                     }
@@ -173,8 +188,9 @@ struct GalleryView: View {
                         Text(active.draft[.date]).font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    RatingButtons(rating: active.draft.rating, favorite: active.draft.isFavorite,
-                        onRate: { store.setRating($0, for: [active.id]) }, onFavorite: { store.toggleFavorites(for: [active.id]) })
+                    if store.finalRound != nil { Label("\(active.draft.rating)", systemImage: "star.fill").foregroundStyle(.yellow) }
+                    RatingButtons(rating: store.displayedRating(active), favorite: active.draft.isFavorite, final: store.finalRound != nil,
+                        onRate: { store.rate($0, for: [active.id]) }, onFavorite: { store.toggleFavorites(for: [active.id]) })
                 }.padding(12)
                 GeometryReader { preview in
                     let size = max(preview.size.width, preview.size.height)
@@ -210,7 +226,9 @@ struct GalleryView: View {
                                     PhotoThumbnail(url: photo.url, size: 105).frame(width: 104, height: 74)
                                     Text(photo.url.deletingPathExtension().lastPathComponent).font(.caption2).lineLimit(1)
                                     HStack(spacing: 3) {
-                                        if photo.draft.rating > 0 { Label("\(photo.draft.rating)", systemImage: "star.fill").foregroundStyle(.yellow) }
+                                        if store.finalRound != nil {
+                                            Label("\(store.displayedRating(photo))", systemImage: "star.fill").foregroundStyle(.orange)
+                                        } else if photo.draft.rating > 0 { Label("\(photo.draft.rating)", systemImage: "star.fill").foregroundStyle(.yellow) }
                                         if photo.draft.isFavorite { Image(systemName: "heart.fill").foregroundStyle(.red) }
                                         if photo.dirty { Circle().fill(Color.accentColor).frame(width: 6, height: 6) }
                                     }.font(.caption2).frame(height: 12)
@@ -236,6 +254,7 @@ struct GalleryView: View {
 private struct GalleryTile: View {
     let store: PhotoStore
     let photo: Photo
+    let score: Int?
     let thumbnailSize: Double
     let selected: Bool
     let active: Bool
@@ -247,6 +266,11 @@ private struct GalleryTile: View {
                 VStack(alignment: .leading, spacing: 5) {
                     ZStack(alignment: .topTrailing) {
                         PhotoThumbnail(url: photo.url, size: CGFloat(thumbnailSize)).frame(height: thumbnailSize * 0.79)
+                        if score != nil {
+                            Label("\(photo.draft.rating)", systemImage: "star.fill").font(.caption.bold()).foregroundStyle(.yellow)
+                                .padding(5).background(.black.opacity(0.7), in: Capsule())
+                                .frame(maxWidth: .infinity, alignment: .leading).padding(5)
+                        }
                         if selected {
                             Image(systemName: "checkmark.circle.fill").font(.title3).foregroundStyle(Color.accentColor).background(.regularMaterial, in: Circle()).padding(5)
                         }
@@ -259,8 +283,14 @@ private struct GalleryTile: View {
                     }
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain).help(photo.url.path)
-            RatingButtons(rating: photo.draft.rating, favorite: photo.draft.isFavorite, compact: true,
-                onRate: { store.setRating($0, for: [photo.id]) }, onFavorite: { store.toggleFavorites(for: [photo.id]) })
+            .contextMenu {
+                let targets = selected ? store.selectedPhotos.map(\.url) : [photo.url]
+                Button("Kopieren") { store.copyFiles(targets) }
+                Button("In Ordner kopieren …") { store.chooseDestination(targets) }
+                Button("In Ordner verschieben …") { store.chooseDestination(targets, move: true) }
+            }
+            RatingButtons(rating: score ?? photo.draft.rating, favorite: photo.draft.isFavorite, compact: true, final: score != nil,
+                onRate: { store.rate($0, for: [photo.id]) }, onFavorite: { store.toggleFavorites(for: [photo.id]) })
         }
         .padding(7)
         .background(selected ? Color.accentColor.opacity(0.15) : Color.clear, in: RoundedRectangle(cornerRadius: 9))

@@ -38,6 +38,10 @@ struct FolderBrowserView: View {
             .layoutPriority(1)
             Divider()
             if store.activeFolder != nil {
+                HStack {
+                    Button("Neuer Ordner …") { if let folder = store.activeFolder { store.newFolder(in: folder) } }
+                    Button("Einfügen") { if let folder = store.activeFolder { store.pasteFiles(into: folder) } }
+                }.font(.caption).padding([.top, .horizontal], 10)
                 Toggle("Unterordner einbeziehen", isOn: Binding(get: { store.includeSubfolders }, set: { store.setIncludeSubfolders($0) }))
                     .toggleStyle(.checkbox).font(.caption).padding(10)
                 Button { store.refreshFolder() } label: { Label("Ordner aktualisieren", systemImage: "arrow.clockwise") }
@@ -78,6 +82,15 @@ private struct FolderRow: View {
                         Spacer(minLength: 0)
                     }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 5).contentShape(Rectangle())
                 }.buttonStyle(.plain).help(folder.path)
+                .contextMenu {
+                    Button("Neuer Unterordner …") { store.newFolder(in: folder) }
+                    Button("Fotos hier einfügen") { store.pasteFiles(into: folder) }
+                    Divider()
+                    Button("Auswahl hierher kopieren") { store.transferSelection(into: folder, move: false) }
+                        .disabled(store.selectedIDs.isEmpty)
+                    Button("Auswahl hierher verschieben") { store.transferSelection(into: folder, move: true) }
+                        .disabled(store.selectedIDs.isEmpty)
+                }
             }
             .padding(.leading, CGFloat(depth) * 11)
             .padding(.horizontal, 5)

@@ -162,7 +162,7 @@ struct ExifTool {
         return ExifTool(script: root.appendingPathComponent("exiftool"), library: root.appendingPathComponent("lib", isDirectory: true))
     }
 
-    static let supportedExtensions: Set<String> = ["jpg", "jpeg", "jpe", "tif", "tiff", "png", "heic", "heif", "webp"]
+    static let supportedExtensions = PhotoFiles.supported
 
     func run(_ arguments: [String]) throws -> (Data, String, Int32) {
         let process = Process()
@@ -270,12 +270,7 @@ struct ExifTool {
         let exactUpper = exact.deletingPathExtension().appendingPathExtension("XMP")
         if manager.fileExists(atPath: exact.path) { return exact }
         if manager.fileExists(atPath: exactUpper.path) { return exactUpper }
-        let rawExtensions = ["raf", "cr2", "cr3", "nef", "nrw", "arw", "dng", "orf", "rw2", "pef", "srw", "raw", "rwl"]
-        let extensions = Self.supportedExtensions.union(rawExtensions).subtracting([url.pathExtension.lowercased()])
-        let base = url.deletingPathExtension()
-        for ext in extensions {
-            if manager.fileExists(atPath: base.appendingPathExtension(ext).path) || manager.fileExists(atPath: base.appendingPathExtension(ext.uppercased()).path) { return exact }
-        }
+        if PhotoFiles.hasSibling(url) { return exact }
         let stem = stemSidecar(for: url)
         let uppercase = stem.deletingPathExtension().appendingPathExtension("XMP")
         return manager.fileExists(atPath: uppercase.path) ? uppercase : stem

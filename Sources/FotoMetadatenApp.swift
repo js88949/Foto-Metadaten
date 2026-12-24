@@ -235,7 +235,7 @@ struct ContentView: View {
                 } label: { Label("Dateien", systemImage: "folder") }
                     .fixedSize().disabled(store.busy)
                 Button { targetIDs = selectedInOrder.map(\.id); showRename = true } label: { Label("Umbenennen", systemImage: "textformat.123") }
-                    .disabled(store.selectedIDs.isEmpty || store.busy)
+                    .disabled(store.selectedIDs.isEmpty || store.busy || selectedInOrder.contains { !$0.canRename })
                 Spacer(minLength: 4)
                 Button { store.requestSaveSelection() } label: { Label("Auswahl speichern", systemImage: "checkmark") }
                     .buttonStyle(.borderedProminent).disabled(store.selectedDirtyCount == 0 || store.busy)
@@ -335,13 +335,18 @@ struct ContentView: View {
                     }.pickerStyle(.segmented).labelsHidden()
                 }.padding(10).background(.bar)
                 Divider()
+                if photo.isRaw {
+                    Text("RAF · Sterne und Likes werden in XMP gespeichert.").font(.caption).padding(8)
+                } else if photo.rawPartner != nil {
+                    Text("JPEG + RAF · Metadaten gelten für das JPEG.").font(.caption).padding(8)
+                }
                 switch inspectorMode {
-                case .metadata: MetadataEditor(store: store, photo: photo, showPreview: false)
-                case .map: LocationView(store: store, search: search, photo: photo)
+                case .metadata: MetadataEditor(store: store, photo: photo, showPreview: false).disabled(photo.isRaw)
+                case .map: LocationView(store: store, search: search, photo: photo).disabled(photo.isRaw)
                 case .both:
                     VSplitView {
-                        MetadataEditor(store: store, photo: photo, showPreview: false).frame(minHeight: 180)
-                        LocationView(store: store, search: search, photo: photo).frame(minHeight: 220)
+                        MetadataEditor(store: store, photo: photo, showPreview: false).disabled(photo.isRaw).frame(minHeight: 180)
+                        LocationView(store: store, search: search, photo: photo).disabled(photo.isRaw).frame(minHeight: 220)
                     }
                 }
             } else {
@@ -435,7 +440,7 @@ struct MetadataEditor: View {
                 }
                 section("Datei", icon: "doc")
                 HStack(alignment: .bottom, spacing: 8) {
-                    field(.filename)
+                    field(.filename).disabled(!photo.canRename)
                     Text(".\(photo.url.pathExtension)").font(.callout.monospaced()).foregroundStyle(.secondary).padding(.bottom, 4)
                 }
                 field(.date)

@@ -6,7 +6,7 @@ extension PhotoStore {
         guard !busy, !files.isEmpty else { return }
         let board = NSPasteboard.general
         board.clearContents()
-        if board.writeObjects(files.map { $0 as NSURL }) {
+        if board.writeObjects(files.flatMap(PhotoFiles.group).map { $0 as NSURL }) {
             status = "\(files.count) Fotos in der Zwischenablage"
         } else {
             alert = "Die Fotos konnten nicht in die Zwischenablage kopiert werden."
@@ -18,7 +18,7 @@ extension PhotoStore {
         let objects = NSPasteboard.general.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
         let files = (objects ?? []).compactMap { $0 as? URL }.filter { PhotoFiles.supported.contains($0.pathExtension.lowercased()) }
         guard !files.isEmpty else { alert = "Die Zwischenablage enthält keine unterstützten Fotodateien."; return }
-        transfer(files, into: folder, move: move)
+        transfer(PhotoFiles.compact(files), into: folder, move: move)
     }
 
     func chooseDestination(_ files: [URL], move: Bool = false) {
@@ -103,7 +103,10 @@ extension PhotoStore {
                 var scores = finalScores
                 for (file, target) in completed {
                     if let index = indices[file.path] {
-                        if move { updated[index].url = target }
+                        if move {
+                            updated[index].url = target
+                            updated[index].rawPartner = PhotoFiles.isRaw(target) ? nil : PhotoFiles.partner(of: target)
+                        }
                         else { updated.append(Photo(url: target, metadata: updated[index].original)) }
                     } else { external.append(target) }
                     scores[target.path] = scores[file.path]

@@ -149,6 +149,7 @@ private struct PasteChange {
         let applicable = values.filter { $0.key != .filename }
         var updated = photos
         for index in updated.indices where ids.contains(updated[index].id) {
+            guard !updated[index].isRaw else { continue }
             for (field, value) in applicable { updated[index].draft[field] = value }
             updated[index].error = nil
         }
@@ -275,7 +276,7 @@ private struct PasteChange {
         panel.canChooseDirectories = folder
         panel.allowsMultipleSelection = true
         panel.prompt = folder ? "Öffnen" : "Hinzufügen"
-        panel.message = folder ? "Wähle die Ordner, die du im Dateibrowser öffnen möchtest." : "JPEG-, TIFF-, PNG-, HEIC- oder WebP-Fotos auswählen."
+        panel.message = folder ? "Wähle die Ordner, die du im Dateibrowser öffnen möchtest." : "JPEG-, RAF-, TIFF-, PNG-, HEIC- oder WebP-Fotos auswählen."
         if panel.runModal() == .OK { load(panel.urls) }
     }
 
@@ -389,6 +390,7 @@ private struct PasteChange {
                             }
                         } else { add(input) }
                     }
+                    urls = PhotoFiles.compact(urls)
                     urls.sort { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
                     var result: [Photo] = []
                     for start in stride(from: 0, to: urls.count, by: 100) {
@@ -412,6 +414,10 @@ private struct PasteChange {
                     updated.removeAll { scope.contains($0.id) && !$0.dirty && !FileManager.default.fileExists(atPath: $0.url.path) }
                     photos = updated
                 } else { photos.append(contentsOf: result) }
+                if photos.contains(where: \.isRaw) {
+                    let visiblePaths = Set(PhotoFiles.compact(photos.map(\.url)).map(\.path))
+                    photos.removeAll { $0.isRaw && !$0.dirty && !visiblePaths.contains($0.url.path) }
+                }
                 reconcileCurrentFolder()
                 status = result.isEmpty ? "\(folderPhotos.count) Fotos in der Ansicht" : "\(result.count) Fotos hinzugefügt"
             } catch {
@@ -472,6 +478,7 @@ private struct PasteChange {
         var changes: [PasteChange] = []
         var updated = photos
         for index in updated.indices where ids.contains(updated[index].id) {
+            guard !updated[index].isRaw else { continue }
             for (field, value) in clipboard.values where updated[index].draft[field] != value {
                 changes.append(PasteChange(id: updated[index].id, field: field, before: updated[index].draft[field], after: value))
                 updated[index].draft[field] = value
@@ -528,7 +535,7 @@ private struct PasteChange {
     func renameBatch(_ names: [UUID: String]) {
         var updated = photos
         for index in updated.indices {
-            if let name = names[updated[index].id] { updated[index].draft[.filename] = name }
+            if updated[index].canRename, let name = names[updated[index].id] { updated[index].draft[.filename] = name }
         }
         photos = updated
         status = "\(names.count) neue Dateinamen vorbereitet"

@@ -13,6 +13,10 @@ Eine native macOS-App zum Sichten, Vergleichen und Bearbeiten von Fotos und ihre
 - Auflösungsabhängige Vorschauen, Bildcache und begrenzte parallele Bilddekodierung.
 - Optionale Sicherung der Originaldateien vor Metadatenänderungen.
 
+## Fuji RAF
+
+Ein RAF und ein JPEG mit gleichem Basisnamen im selben Ordner erscheinen als eine Kachel mit JPEG-Vorschau. Im Einzelbild wechselt der Schalter JPEG/RAF oder die Taste R die Ansicht. Im Vergleich lässt sich das Format je Bild wählen. Beim Kopieren und Verschieben in der App werden beide Dateien mitgenommen. Bewertungen und Metadaten des Paars gelten für das JPEG. Ein einzelnes RAF lässt sich ansehen, vergleichen und über XMP bewerten. Die App schreibt keine Metadaten ins RAF. Umbenennen ist für RAF und Paare deaktiviert.
+
 ## Finalrunde und Ordner
 
 - Unter **Finalrunde** die höchste vorhandene Sternzahl der aktuellen Ansicht oder die markierten Fotos auswählen. Die Auswahl bleibt für die Dauer der Runde fest.

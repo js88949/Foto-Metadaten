@@ -4,6 +4,7 @@ struct ComparisonView: View {
     @ObservedObject var store: PhotoStore
     let ids: [UUID]
     let onClose: () -> Void
+    @UIState private var rawIDs = Set<UUID>()
     @UIState private var zoom = 1.0
     @UIState private var pan = CGSize.zero
     @UIState private var allInRow = false
@@ -43,13 +44,23 @@ struct ComparisonView: View {
                 let cardHeight = max(100, (geometry.size.height - 2 * padding - CGFloat(rows - 1) * spacing) / CGFloat(rows))
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: spacing), count: columns), spacing: spacing) {
                     ForEach(photos) { photo in
+                        let url = rawIDs.contains(photo.id) ? photo.rawPartner ?? photo.url : photo.url
                         VStack(spacing: 6) {
                             HStack {
-                                Text(photo.url.lastPathComponent).font(.callout.weight(.medium)).lineLimit(1)
+                                Text(url.lastPathComponent).font(.callout.weight(.medium)).lineLimit(1)
                                 Spacer()
+                                if photo.rawPartner != nil {
+                                    PairFormatPicker(showRaw: Binding(
+                                        get: { rawIDs.contains(photo.id) },
+                                        set: { enabled in
+                                            if enabled { rawIDs.insert(photo.id) }
+                                            else { rawIDs.remove(photo.id) }
+                                        }
+                                    )).help("Bewertungen gelten für das JPEG.")
+                                }
                                 if photo.dirty { Circle().fill(Color.accentColor).frame(width: 6, height: 6).help("Ungespeicherte Änderung") }
                             }
-                            SynchronizedPhoto(url: photo.url, zoom: $zoom, pan: $pan)
+                            SynchronizedPhoto(url: url, zoom: $zoom, pan: $pan)
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                             HStack {
                                 Text([photo.draft[.shutter], photo.draft[.aperture].isEmpty ? "" : "f/\(photo.draft[.aperture])", photo.draft[.iso].isEmpty ? "" : "ISO \(photo.draft[.iso])"].filter { !$0.isEmpty }.joined(separator: " · "))
@@ -71,14 +82,11 @@ struct ComparisonView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onChange(of: zoom) { _, value in
-            let limit = (value - 1) / 2
-            pan = CGSize(width: min(limit, max(-limit, pan.width)), height: min(limit, max(-limit, pan.height)))
-        }
+
     }
 }
 
-private struct SynchronizedPhoto: View {
+struct SynchronizedPhoto: View {
     let url: URL
     @Binding var zoom: Double
     @Binding var pan: CGSize
@@ -87,13 +95,24 @@ private struct SynchronizedPhoto: View {
 
     var body: some View {
         GeometryReader { geometry in
-            PhotoThumbnail(url: url, size: max(geometry.size.width, geometry.size.height) * zoom)
+            PhotoThumbnail(url: url, size: max(geometry.size.width, geometry.size.height) * zoom, decodeRaw: PhotoFiles.isRaw(url))
                 .frame(width: geometry.size.width, height: geometry.size.height)
                 .scaleEffect(zoom)
                 .offset(x: pan.width * geometry.size.width, y: pan.height * geometry.size.height)
                 .frame(width: geometry.size.width, height: geometry.size.height)
                 .clipped()
                 .contentShape(Rectangle())
+                .onTapGesture(count: 2) { point in
+                    guard geometry.size.width > 0, geometry.size.height > 0 else { return }
+                    if zoom > 1 {
+                        zoom = 1
+                        pan = .zero
+                    } else {
+                        zoom = 2
+                        pan = CGSize(width: 0.5 - point.x / geometry.size.width,
+                                     height: 0.5 - point.y / geometry.size.height)
+                    }
+                }
                 .gesture(DragGesture().onChanged { value in
                     if dragStart == nil { dragStart = pan }
                     guard let dragStart, geometry.size.width > 0, geometry.size.height > 0 else { return }
@@ -106,5 +125,9 @@ private struct SynchronizedPhoto: View {
                     zoom = min(4, max(1, (zoomStart ?? zoom) * value.magnification))
                 }.onEnded { _ in zoomStart = nil })
         }.clipShape(RoundedRectangle(cornerRadius: 7))
+        .onChange(of: zoom) { _, value in
+            let limit = (value - 1) / 2
+            pan = CGSize(width: min(limit, max(-limit, pan.width)), height: min(limit, max(-limit, pan.height)))
+        }
     }
 }

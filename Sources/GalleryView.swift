@@ -44,6 +44,9 @@ struct GalleryView: View {
     @ObservedObject var store: PhotoStore
     let photos: [Photo]
     @Binding var mode: GalleryMode
+    @UIState private var showRaw = false
+    @UIState private var zoom = 1.0
+    @UIState private var pan = CGSize.zero
     @UIState private var thumbnailSize = 155.0
     @FocusState private var galleryFocused: Bool
     @Environment(\.displayScale) private var displayScale
@@ -89,6 +92,10 @@ struct GalleryView: View {
                 store.toggleFavorites(for: store.selectedIDs)
                 return .handled
             }
+            if key.characters.lowercased() == "r", mode == .single, active?.rawPartner != nil {
+                showRaw.toggle()
+                return .handled
+            }
             if key.key == .space {
                 mode = mode == .grid ? .single : .grid
                 return .handled
@@ -132,6 +139,8 @@ struct GalleryView: View {
             }
             .frame(width: geometry.size.width, height: geometry.size.height, alignment: .top)
             .focusable()
+            .onChange(of: store.selection) { _, _ in resetView() }
+            .onChange(of: mode) { _, _ in resetView() }
             .focused($galleryFocused)
             .focusEffectDisabled()
             .onKeyPress(phases: .down) { key in
@@ -179,25 +188,37 @@ struct GalleryView: View {
         }
     }
 
+    private func resetView() {
+        showRaw = false
+        zoom = 1
+        pan = .zero
+    }
+
     private var singleView: some View {
         VStack(spacing: 0) {
             if let active {
+                let url = showRaw ? active.rawPartner ?? active.url : active.url
                 HStack {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(active.draft[.filename] + "." + active.url.pathExtension).font(.headline).lineLimit(1)
+                        Text(active.draft[.filename] + "." + url.pathExtension).font(.headline).lineLimit(1)
                         Text(active.draft[.date]).font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
+                    if active.rawPartner != nil {
+                        PairFormatPicker(showRaw: $showRaw).help("JPEG und RAF wechseln (R). Bewertungen gelten für das JPEG.")
+                    }
                     if store.finalRound != nil { Label("\(active.draft.rating)", systemImage: "star.fill").foregroundStyle(.yellow) }
                     RatingButtons(rating: store.displayedRating(active), favorite: active.draft.isFavorite, final: store.finalRound != nil,
                         onRate: { store.rate($0, for: [active.id]) }, onFavorite: { store.toggleFavorites(for: [active.id]) })
                 }.padding(12)
                 GeometryReader { preview in
                     let size = max(preview.size.width, preview.size.height)
-                    let request = PhotoImageRequest(url: active.url, points: size, scale: displayScale, revision: revision)
-                    PhotoThumbnail(url: active.url, size: size)
+                    let request = PhotoImageRequest(url: url, points: size, scale: displayScale, revision: revision, decodeRaw: PhotoFiles.isRaw(url))
+                    SynchronizedPhoto(url: url, zoom: $zoom, pan: $pan)
+                        .id(active.id)
+                        .help("Doppelklick zum Zoomen, ziehen zum Verschieben")
                         .frame(width: preview.size.width, height: preview.size.height)
-                        .onTapGesture { galleryFocused = true }
+                        .simultaneousGesture(TapGesture().onEnded { galleryFocused = true })
                         .task(id: request, priority: .utility) {
                             // Once the user pauses, prepare the neighboring images.
                             do { try await Task.sleep(nanoseconds: 250_000_000) } catch { return }
@@ -209,9 +230,14 @@ struct GalleryView: View {
                         }
                 }.padding(.horizontal, 10)
                 HStack {
+                    Spacer()
                     Button { navigate(-1) } label: { Image(systemName: "chevron.left") }.disabled(order.first == active.id)
                     Text("\((order.firstIndex(of: active.id) ?? 0) + 1) / \(order.count)").font(.caption.monospacedDigit())
                     Button { navigate(1) } label: { Image(systemName: "chevron.right") }.disabled(order.last == active.id)
+                    Spacer()
+                    Button("Einpassen") { zoom = 1; pan = .zero }.disabled(zoom == 1)
+                    Slider(value: $zoom, in: 1...4).frame(width: 110).help("Zoom")
+                    Text("\(Int(zoom * 100)) %").font(.caption.monospacedDigit()).frame(width: 46)
                 }.padding(8)
             } else {
                 ContentUnavailableView("Foto auswählen", systemImage: "photo").frame(maxHeight: .infinity)
@@ -271,6 +297,11 @@ private struct GalleryTile: View {
                                 .padding(5).background(.black.opacity(0.7), in: Capsule())
                                 .frame(maxWidth: .infinity, alignment: .leading).padding(5)
                         }
+                        if photo.rawPartner != nil {
+                            Text("JPEG + RAF").font(.caption2.bold()).foregroundStyle(.white)
+                                .padding(4).background(.black.opacity(0.75), in: Capsule())
+                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading).padding(5)
+                        }
                         if selected {
                             Image(systemName: "checkmark.circle.fill").font(.title3).foregroundStyle(Color.accentColor).background(.regularMaterial, in: Circle()).padding(5)
                         }
@@ -295,5 +326,18 @@ private struct GalleryTile: View {
         .padding(7)
         .background(selected ? Color.accentColor.opacity(0.15) : Color.clear, in: RoundedRectangle(cornerRadius: 9))
         .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(active ? Color.accentColor : selected ? Color.accentColor.opacity(0.55) : Color.secondary.opacity(0.16), lineWidth: active ? 2 : 1))
+    }
+}
+
+
+struct PairFormatPicker: View {
+    @Binding var showRaw: Bool
+
+    var body: some View {
+        Picker("Bildformat", selection: $showRaw) {
+            Text("JPEG").tag(false)
+            Text("RAF").tag(true)
+        }
+        .pickerStyle(.segmented).labelsHidden().fixedSize()
     }
 }

@@ -16,7 +16,7 @@ struct ComparisonView: View {
                 Button(action: onClose) { Label("Zur Galerie", systemImage: "chevron.left") }
                     .keyboardShortcut(.cancelAction)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Bilder vergleichen").font(.title2.weight(.semibold))
+                    Text(store.finalRound == nil ? "Bilder vergleichen" : "Finalrunde · Vergleich").font(.title2.weight(.semibold))
                     Text("\(photos.count) Bilder · Zoom und Position synchronisiert").font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 6)
@@ -55,8 +55,11 @@ struct ComparisonView: View {
                                 Text([photo.draft[.shutter], photo.draft[.aperture].isEmpty ? "" : "f/\(photo.draft[.aperture])", photo.draft[.iso].isEmpty ? "" : "ISO \(photo.draft[.iso])"].filter { !$0.isEmpty }.joined(separator: " · "))
                                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                                 Spacer(minLength: 4)
-                                RatingButtons(rating: photo.draft.rating, favorite: photo.draft.isFavorite, compact: true,
-                                    onRate: { store.setRating($0, for: [photo.id]) }, onFavorite: { store.toggleFavorites(for: [photo.id]) })
+                                if store.finalRound != nil {
+                                    Label("\(photo.draft.rating)", systemImage: "star.fill").foregroundStyle(.yellow)
+                                }
+                                RatingButtons(rating: store.displayedRating(photo), favorite: photo.draft.isFavorite, compact: true, final: store.finalRound != nil,
+                                    onRate: { store.rate($0, for: [photo.id]) }, onFavorite: { store.toggleFavorites(for: [photo.id]) })
                                     .disabled(store.busy)
                             }
                         }

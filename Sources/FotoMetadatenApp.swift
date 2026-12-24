@@ -9,7 +9,12 @@ typealias UIState<Value> = SwiftUI.State<Value>
     weak var store: PhotoStore?
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let store, store.reviewSaving else { return .terminateNow }
+        guard let store else { return .terminateNow }
+        if store.busy {
+            store.alert = "Bitte warte, bis der laufende Vorgang abgeschlossen ist."
+            return .terminateCancel
+        }
+        guard store.reviewSaving else { return .terminateNow }
         Task { sender.reply(toApplicationShouldTerminate: await store.waitForReviews()) }
         return .terminateLater
     }
@@ -47,28 +52,6 @@ private enum InspectorMode: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
-private struct GalleryQuery: Equatable {
-    let revision: Int
-    let folder: String?
-    let recursive: Bool
-    let term: String
-    let sort: GallerySort
-    let minRating: Int
-    let favoritesOnly: Bool
-}
-
-/// The grid is re-sorted only when the photo data or filters actually change,
-/// not whenever the selected photo, map pin, or save indicator changes.
-private final class GalleryCache {
-    private var query: GalleryQuery?
-    private var result: [Photo] = []
-
-    func photos(for key: GalleryQuery, compute: () -> [Photo]) -> [Photo] {
-        if query != key { result = compute(); query = key }
-        return result
-    }
-}
-
 struct ContentView: View {
     @ObservedObject var store: PhotoStore
     @StateObject private var search = PlaceSearch()
@@ -88,32 +71,19 @@ struct ContentView: View {
     @UIState private var favoritesOnly = false
     @UIState private var targetIDs: [UUID] = []
     @UIState private var galleryCache = GalleryCache()
+    @UIState private var rankOrder = false
 
     private var visiblePhotos: [Photo] {
-        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let key = GalleryQuery(revision: store.photoRevision, folder: store.activeFolder?.path, recursive: store.includeSubfolders,
-                               term: term, sort: sort, minRating: minRating, favoritesOnly: favoritesOnly)
-        return galleryCache.photos(for: key) {
-            store.folderPhotos.filter { photo in
-                (term.isEmpty || photo.draft[.filename].localizedCaseInsensitiveContains(term)) &&
-                photo.draft.rating >= minRating && (!favoritesOnly || photo.draft.isFavorite)
-            }.sorted { first, second in
-                switch sort {
-                case .date:
-                    if first.draft[.date] != second.draft[.date] { return first.draft[.date] < second.draft[.date] }
-                case .rating:
-                    if first.draft.rating != second.draft.rating { return first.draft.rating > second.draft.rating }
-                case .filename: break
-                }
-                let comparison = first.draft[.filename].localizedStandardCompare(second.draft[.filename])
-                return comparison == .orderedSame ? first.url.path < second.url.path : comparison == .orderedAscending
-            }
-        }
+        let key = GalleryQuery(folder: store.activeFolder?.path, recursive: store.includeSubfolders,
+                               term: query.trimmingCharacters(in: .whitespacesAndNewlines), sort: sort,
+                               minRating: minRating, favoritesOnly: favoritesOnly, finalists: store.finalRound?.members,
+                               rankings: rankOrder ? store.finalRound?.scores : nil)
+        return galleryCache.photos(for: key, revision: store.photoRevision, source: store.photos)
     }
 
     private var selectedInOrder: [Photo] { visiblePhotos.filter { store.selectedIDs.contains($0.id) } }
     private var selectionRating: Int {
-        let values = Set(selectedInOrder.map { $0.draft.rating })
+        let values = Set(selectedInOrder.map { store.displayedRating($0) })
         return values.count == 1 ? values.first ?? 0 : 0
     }
 
@@ -192,6 +162,10 @@ struct ContentView: View {
         .environment(\.photoImageRevision, store.imageRevision)
         .toolbarRole(.editor)
         .onChange(of: visiblePhotos.map(\.id)) { _, order in if !showCompare { store.reconcileSelection(order: order) } }
+        .onChange(of: store.finalRound?.members) { _, _ in
+            rankOrder = false
+            store.reconcileSelection(order: visiblePhotos.map(\.id))
+        }
         .onChange(of: store.activeFolder) { _, _ in query = ""; showCompare = false }
         .onDrop(of: [UTType.fileURL.identifier], isTargeted: $dropTarget) { providers in
             guard !store.busy, !showCompare else { return false }
@@ -236,18 +210,30 @@ struct ContentView: View {
             HStack(spacing: 10) {
                 Text("\(store.selectedIDs.count) ausgewählt").font(.callout.weight(.medium).monospacedDigit())
                 RatingButtons(rating: selectionRating, favorite: !selectedInOrder.isEmpty && selectedInOrder.allSatisfy { $0.draft.isFavorite },
-                    onRate: { store.setRating($0, for: store.selectedIDs) }, onFavorite: { store.toggleFavorites(for: store.selectedIDs) })
+                    final: store.finalRound != nil, onRate: { store.rate($0, for: store.selectedIDs) }, onFavorite: { store.toggleFavorites(for: store.selectedIDs) })
                     .disabled(store.selectedIDs.isEmpty || store.busy)
                     .help("Bewertung und Favorit für die ausgewählten Fotos")
-                Menu {
-                    Button("Bewertungen für Auswahl synchronisieren") { store.synchronizeReviews(store.selectedIDs) }
-                } label: { Image(systemName: "ellipsis.circle") }
-                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                    .disabled(store.selectedIDs.isEmpty || store.busy)
-                    .help("Bereits gespeicherte Bewertungen mit XMP-Begleitdateien synchronisieren")
+                if store.finalRound == nil {
+                    Menu {
+                        Button("Bewertungen für Auswahl synchronisieren") { store.synchronizeReviews(store.selectedIDs) }
+                    } label: { Image(systemName: "ellipsis.circle") }
+                        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                        .disabled(store.selectedIDs.isEmpty || store.busy)
+                }
                 Divider().frame(height: 20)
                 Button { targetIDs = selectedInOrder.map(\.id); showCompare = true } label: { Label("Vergleichen", systemImage: "rectangle.split.2x1") }
                     .disabled(!(2...4).contains(store.selectedIDs.count) || store.busy).help("2 bis 4 Bilder auswählen und vergleichen")
+                Menu {
+                    Button("Fotos kopieren") { store.copyFiles(selectedInOrder.map(\.url)) }
+                    Button("In Ordner kopieren …") { store.chooseDestination(selectedInOrder.map(\.url)) }
+                    Button("In Ordner verschieben …") { store.chooseDestination(selectedInOrder.map(\.url), move: true) }
+                    Divider()
+                    Button("Hier einfügen") { if let folder = store.activeFolder { store.pasteFiles(into: folder) } }
+                        .disabled(store.activeFolder == nil)
+                    Button("Hierher bewegen (⌘⌥V)") { if let folder = store.activeFolder { store.pasteFiles(into: folder, move: true) } }
+                        .disabled(store.activeFolder == nil)
+                } label: { Label("Dateien", systemImage: "folder") }
+                    .fixedSize().disabled(store.busy)
                 Button { targetIDs = selectedInOrder.map(\.id); showRename = true } label: { Label("Umbenennen", systemImage: "textformat.123") }
                     .disabled(store.selectedIDs.isEmpty || store.busy)
                 Spacer(minLength: 4)
@@ -255,20 +241,41 @@ struct ContentView: View {
                     .buttonStyle(.borderedProminent).disabled(store.selectedDirtyCount == 0 || store.busy)
             }
             HStack(spacing: 10) {
-                Button { showCopy = true } label: { Label("Metadaten kopieren …", systemImage: "document.on.document") }
-                    .disabled(store.busy || store.current == nil)
-                Button {
-                    targetIDs = selectedInOrder.map(\.id)
-                    showPaste = true
-                } label: { Label("In \(store.selectedIDs.count) einfügen …", systemImage: "clipboard") }
-                    .disabled(store.busy || store.clipboard == nil || store.selectedIDs.isEmpty)
-                if let clipboard = store.clipboard {
-                    Text("Kopiert aus \(clipboard.sourceName)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                        .help(Field.allCases.filter { clipboard.values[$0] != nil }.map(\.label).joined(separator: ", "))
-                }
-                Spacer(minLength: 4)
-                if store.canUndoPaste {
-                    Button { store.undoPaste() } label: { Label("Einfügen rückgängig", systemImage: "arrow.uturn.backward") }.disabled(store.busy)
+                if let round = store.finalRound {
+                    Button("Zur Galerie") { store.endFinal() }.disabled(store.busy)
+                    Label("Finalrunde · \(round.scores.count) von \(round.members.count) bewertet", systemImage: "trophy")
+                        .foregroundStyle(Color.orange).font(.callout.weight(.medium))
+                    Spacer(minLength: 4)
+                    Toggle("Rangliste", isOn: $rankOrder).toggleStyle(.checkbox)
+                    Button("Beste markieren") {
+                        store.selectAll(order: visiblePhotos.filter { round.winners.contains($0.id) }.map(\.id))
+                    }.disabled(round.winners.isEmpty || store.busy)
+                    Button("Beste kopieren (\(round.winners.count)) …") {
+                        store.chooseDestination(visiblePhotos.filter { round.winners.contains($0.id) }.map(\.url))
+                    }.disabled(round.winners.isEmpty || store.busy)
+                } else {
+                    Menu {
+                        Button("Höchste Sterne der aktuellen Ansicht") { store.startFinal(visiblePhotos, highestOnly: true) }
+                            .disabled(!visiblePhotos.contains { $0.draft.rating > 0 })
+                        Button("Nur markierte Fotos (\(store.selectedIDs.count))") { store.startFinal(selectedInOrder, highestOnly: false) }
+                            .disabled(store.selectedIDs.isEmpty)
+                    } label: { Label("Finalrunde", systemImage: "trophy") }
+                        .fixedSize().disabled(store.busy || visiblePhotos.isEmpty)
+                    Button { showCopy = true } label: { Label("Metadaten kopieren …", systemImage: "document.on.document") }
+                        .disabled(store.busy || store.current == nil)
+                    Button {
+                        targetIDs = selectedInOrder.map(\.id)
+                        showPaste = true
+                    } label: { Label("In \(store.selectedIDs.count) einfügen …", systemImage: "clipboard") }
+                        .disabled(store.busy || store.clipboard == nil || store.selectedIDs.isEmpty)
+                    if let clipboard = store.clipboard {
+                        Text("Kopiert aus \(clipboard.sourceName)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            .help(Field.allCases.filter { clipboard.values[$0] != nil }.map(\.label).joined(separator: ", "))
+                    }
+                    Spacer(minLength: 4)
+                    if store.canUndoPaste {
+                        Button { store.undoPaste() } label: { Label("Einfügen rückgängig", systemImage: "arrow.uturn.backward") }.disabled(store.busy)
+                    }
                 }
             }
         }.padding(.horizontal, 12).padding(.vertical, 9).background(.bar)
@@ -284,21 +291,26 @@ struct ContentView: View {
                     ForEach(GalleryMode.allCases) { mode in Label(mode.rawValue, systemImage: mode.icon).tag(mode) }
                 }.pickerStyle(.segmented).labelsHidden().fixedSize()
             }
-            HStack(spacing: 7) {
-                TextField("Dateiname suchen", text: $query).textFieldStyle(.roundedBorder)
-                Menu {
-                    Picker("Sortieren", selection: $sort) { ForEach(GallerySort.allCases) { Text($0.rawValue).tag($0) } }
-                    Divider()
-                    Picker("Mindestbewertung", selection: $minRating) {
-                        Text("Alle Bewertungen").tag(0)
-                        ForEach(1...5, id: \.self) { Text("Mindestens \($0) Sterne").tag($0) }
+            if store.finalRound != nil {
+                Text("Orange Sterne gelten nur für die Finalrunde. Die ursprüngliche Wertung steht am Bild.")
+                    .font(.caption).foregroundStyle(.secondary)
+            } else {
+                HStack(spacing: 7) {
+                    TextField("Dateiname suchen", text: $query).textFieldStyle(.roundedBorder)
+                    Menu {
+                        Picker("Sortieren", selection: $sort) { ForEach(GallerySort.allCases) { Text($0.rawValue).tag($0) } }
+                        Divider()
+                        Picker("Mindestbewertung", selection: $minRating) {
+                            Text("Alle Bewertungen").tag(0)
+                            ForEach(1...5, id: \.self) { Text("Mindestens \($0) Sterne").tag($0) }
+                        }
+                        Toggle("Nur Favoriten", isOn: $favoritesOnly)
+                    } label: {
+                        Label("Filter", systemImage: minRating > 0 || favoritesOnly ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+                    }.fixedSize()
+                    if minRating > 0 || favoritesOnly {
+                        Button { minRating = 0; favoritesOnly = false } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.borderless).help("Filter zurücksetzen")
                     }
-                    Toggle("Nur Favoriten", isOn: $favoritesOnly)
-                } label: {
-                    Label("Filter", systemImage: minRating > 0 || favoritesOnly ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
-                }.fixedSize()
-                if minRating > 0 || favoritesOnly {
-                    Button { minRating = 0; favoritesOnly = false } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.borderless).help("Filter zurücksetzen")
                 }
             }
         }.padding(11).background(.bar)

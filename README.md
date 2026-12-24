@@ -13,6 +13,15 @@ Eine native macOS-App zum Sichten, Vergleichen und Bearbeiten von Fotos und ihre
 - Auflösungsabhängige Vorschauen, Bildcache und begrenzte parallele Bilddekodierung.
 - Optionale Sicherung der Originaldateien vor Metadatenänderungen.
 
+## Finalrunde und Ordner
+
+- Unter **Finalrunde** die höchste vorhandene Sternzahl der aktuellen Ansicht oder die markierten Fotos auswählen. Die Auswahl bleibt für die Dauer der Runde fest.
+- Die orangefarbenen Sterne im Raster, Einzelbild oder Vergleich vergeben. Die Tasten 1 bis 5 bewerten die Auswahl, 0 entfernt die Finalwertung. Die gelben Sterne bleiben in den Bildmetadaten erhalten.
+- **Rangliste** sortiert nach der Finalwertung. **Beste markieren** und **Beste kopieren** berücksichtigen alle Fotos mit der höchsten vergebenen Finalwertung. Unbewertete Fotos sind ausgenommen.
+- Die Finalwertung wird pro Dateipfad lokal in den App-Einstellungen gespeichert. Beim Umbenennen, Verschieben oder Kopieren in der App wird sie mitgeführt. Änderungen im Finder können die Zuordnung unterbrechen.
+- Im Raster oder Einzelbild Fotos mit ⌘C kopieren, den Zielordner öffnen und mit ⌘V oder **Einfügen** einfügen. Mit ⌘⌥V werden die kopierten Fotos stattdessen verschoben. Über **Dateien** oder das Kontextmenü eines Ordners lässt sich die Auswahl direkt kopieren oder verschieben. **Neuer Ordner** legt einen Unterordner an.
+- Vorhandene Zieldateien und Fotos mit ungespeicherten Änderungen werden übersprungen. Die App übernimmt zugehörige XMP-Dateien und eindeutig zuordenbare ON1-Dateien. Bei einer gemeinsamen RAW/JPEG-XMP-Datei bleibt die gemeinsame Datei am Ursprungsort. Beim Verschieben wird eine vorhandene Originalsicherung mitgenommen.
+
 ## Voraussetzungen
 
 - Mac mit Apple Silicon (arm64), macOS 14 oder neuer.
@@ -67,7 +76,7 @@ Die Tests erzeugen ihre eigenen Testbilder in einem temporären Verzeichnis im B
 
 ## Hinweise für Mitwirkende
 
-Der Stand entspricht Version 1.2.3. JPEG, TIFF, PNG, HEIC/HEIF und WebP werden unterstützt. Die Übernahme externer Bewertungen in ON1 wurde noch nicht vollständig in ON1 verifiziert. Native `.on1`-Begleitdateien werden derzeit nicht verändert.
+Der Stand entspricht Version 1.3.0. JPEG, TIFF, PNG, HEIC/HEIF und WebP werden unterstützt. Die Übernahme externer Bewertungen in ON1 wurde noch nicht vollständig in ON1 verifiziert. Native `.on1`-Begleitdateien werden derzeit nicht verändert.
 
 Änderungen an Metadaten sollen ohne erneute Komprimierung der Bilddaten erfolgen. Insbesondere beim Schreiben von Bewertungen und XMP sind bereits vorhandene, fremde Metadaten zu erhalten. Bitte neue Änderungen zunächst mit Kopien oder künstlichen Testbildern prüfen.
 

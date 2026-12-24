@@ -25,7 +25,41 @@ private struct PasteChange {
     private var reviewTask: Task<Void, Never>?
     private var inFlightReview: UUID?
     private var failedReviews: Set<UUID> = []
-    private let exifTool: ExifTool
+    let exifTool: ExifTool
+    @Published private(set) var finalRound: FinalRound?
+    private static let scoresKey = "FotoMetadaten.FinalScores"
+    var finalScores = UserDefaults.standard.dictionary(forKey: PhotoStore.scoresKey) as? [String: Int] ?? [:] {
+        didSet { UserDefaults.standard.set(finalScores, forKey: Self.scoresKey) }
+    }
+
+    func startFinal(_ candidates: [Photo], highestOnly: Bool) {
+        let round = FinalRound(candidates: candidates.map { ($0.id, $0.draft.rating, finalScores[$0.url.path] ?? 0) }, highestOnly: highestOnly)
+        guard !round.members.isEmpty else { return }
+        finalRound = round
+        gallerySelection = GallerySelection()
+        reconcileSelection(order: candidates.filter { round.members.contains($0.id) }.map(\.id))
+    }
+
+    func endFinal() { finalRound = nil }
+
+    func displayedRating(_ photo: Photo) -> Int {
+        guard let finalRound else { return photo.draft.rating }
+        return finalRound.scores[photo.id] ?? 0
+    }
+
+    func rate(_ stars: Int, for ids: Set<UUID>) {
+        guard !busy else { return }
+        guard var round = finalRound else { setRating(stars, for: ids); return }
+        round.rate(stars, ids: ids)
+        guard round != finalRound else { return }
+        var scores = finalScores
+        for photo in photos where ids.contains(photo.id) && round.members.contains(photo.id) {
+            scores[photo.url.path] = round.scores[photo.id]
+        }
+        finalScores = scores
+        finalRound = round
+        status = "Finalwertung lokal gespeichert"
+    }
 
     init(exifTool: ExifTool = .bundled) { self.exifTool = exifTool }
     @Published private(set) var gallerySelection = GallerySelection() {
@@ -70,6 +104,11 @@ private struct PasteChange {
     }
     func selectAll(order: [UUID]) { gallerySelection.selectAll(in: order) }
     func reconcileSelection(order: [UUID]) { gallerySelection.reconcile(with: order, selectFirst: true) }
+
+    func reconcileCurrentFolder() {
+        let visible = finalRound.map { round in photos.filter { round.members.contains($0.id) } } ?? folderPhotos
+        reconcileSelection(order: visible.map(\.id))
+    }
 
     var canUndoPaste: Bool { !lastPaste.isEmpty }
 
@@ -240,7 +279,7 @@ private struct PasteChange {
         if panel.runModal() == .OK { load(panel.urls) }
     }
 
-    private func registerFolder(_ url: URL) {
+    func registerFolder(_ url: URL) {
         guard !folderRoots.contains(where: { url.path == $0.path || url.path.hasPrefix($0.path + "/") }) else { return }
         folderRoots.append(url)
         folderRoots.sort { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
@@ -263,6 +302,8 @@ private struct PasteChange {
     }
 
     func showLoadedPhotos() {
+        guard !busy else { return }
+        endFinal()
         activeFolder = nil
         gallerySelection = GallerySelection()
         reconcileSelection(order: photos.map(\.id))
@@ -271,6 +312,7 @@ private struct PasteChange {
     func browseFolder(_ rawURL: URL) {
         guard !busy else { return }
         let url = rawURL.standardizedFileURL.resolvingSymlinksInPath()
+        endFinal()
         activeFolder = url
         gallerySelection = GallerySelection()
         readChildren(of: url)
@@ -279,6 +321,7 @@ private struct PasteChange {
 
     func refreshFolder() {
         guard !busy, let folder = activeFolder else { return }
+        endFinal()
         if let reviewTask {
             busy = true
             Task {
@@ -294,12 +337,14 @@ private struct PasteChange {
 
     func setIncludeSubfolders(_ value: Bool) {
         guard !busy else { return }
+        endFinal()
         includeSubfolders = value
         if value, let folder = activeFolder { importPhotos([folder], recursive: true) }
     }
 
     func load(_ inputs: [URL]) {
         guard !busy else { return }
+        endFinal()
         let urls = inputs.map { $0.standardizedFileURL.resolvingSymlinksInPath() }
         let directories = urls.filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
         let files = urls.filter { !directories.contains($0) }
@@ -318,7 +363,7 @@ private struct PasteChange {
         guard !busy else { return }
         busy = true
         status = "Fotos werden gelesen …"
-        let existing = refreshExisting ? Set<String>() : Set(photos.map { $0.url.standardizedFileURL.resolvingSymlinksInPath().path })
+        let existing = refreshExisting ? Set<String>() : Set(photos.map { $0.url.path })
         let tool = exifTool
         Task {
             do {
@@ -353,19 +398,21 @@ private struct PasteChange {
                 }.value
                 if refreshExisting {
                     imageRevision &+= 1
-                    var existingByPath = Dictionary(uniqueKeysWithValues: photos.enumerated().map { ($0.element.url.path, $0.offset) })
+                    var updated = photos
+                    var existingByPath = Dictionary(uniqueKeysWithValues: updated.enumerated().map { ($0.element.url.path, $0.offset) })
                     for photo in result {
                         if let index = existingByPath[photo.url.path] {
-                            if !photos[index].dirty { photos[index] = Photo(id: photos[index].id, url: photo.url, metadata: photo.original); photos[index].error = photo.error }
+                            if !updated[index].dirty { updated[index] = Photo(id: updated[index].id, url: photo.url, metadata: photo.original); updated[index].error = photo.error }
                         } else {
-                            existingByPath[photo.url.path] = photos.count
-                            photos.append(photo)
+                            existingByPath[photo.url.path] = updated.count
+                            updated.append(photo)
                         }
                     }
                     let scope = Set(folderPhotos.map(\.id))
-                    photos.removeAll { scope.contains($0.id) && !$0.dirty && !FileManager.default.fileExists(atPath: $0.url.path) }
+                    updated.removeAll { scope.contains($0.id) && !$0.dirty && !FileManager.default.fileExists(atPath: $0.url.path) }
+                    photos = updated
                 } else { photos.append(contentsOf: result) }
-                reconcileSelection(order: folderPhotos.map(\.id))
+                reconcileCurrentFolder()
                 status = result.isEmpty ? "\(folderPhotos.count) Fotos in der Ansicht" : "\(result.count) Fotos hinzugefügt"
             } catch {
                 alert = error.localizedDescription
@@ -394,6 +441,9 @@ private struct PasteChange {
                         try tool.save(photo, backup: makeBackup)
                     }.value
                     if let index = photos.firstIndex(where: { $0.id == photo.id }) { photos[index] = result }
+                    if result.url != photo.url, let score = finalScores.removeValue(forKey: photo.url.path) {
+                        finalScores[result.url.path] = score
+                    }
                     lastPaste.removeAll { $0.id == photo.id }
                     failedReviews.remove(photo.id)
                     success += 1
@@ -420,23 +470,27 @@ private struct PasteChange {
     func pasteFields(to ids: Set<UUID>) {
         guard !busy, let clipboard, !ids.isEmpty else { return }
         var changes: [PasteChange] = []
-        for index in photos.indices where ids.contains(photos[index].id) {
-            for (field, value) in clipboard.values where photos[index].draft[field] != value {
-                changes.append(PasteChange(id: photos[index].id, field: field, before: photos[index].draft[field], after: value))
-                photos[index].draft[field] = value
+        var updated = photos
+        for index in updated.indices where ids.contains(updated[index].id) {
+            for (field, value) in clipboard.values where updated[index].draft[field] != value {
+                changes.append(PasteChange(id: updated[index].id, field: field, before: updated[index].draft[field], after: value))
+                updated[index].draft[field] = value
             }
         }
-        if !changes.isEmpty { lastPaste = changes }
+        if !changes.isEmpty { photos = updated; lastPaste = changes }
         let count = Set(changes.map(\.id)).count
         status = count == 0 ? "Die gewählten Fotos enthalten bereits diese Werte." : "Metadaten für \(count) Foto(s) eingefügt – noch nicht gespeichert."
     }
 
     func undoPaste() {
         guard !busy else { return }
+        var updated = photos
+        let indices = Dictionary(uniqueKeysWithValues: photos.enumerated().map { ($0.element.id, $0.offset) })
         for change in lastPaste {
-            guard let index = photos.firstIndex(where: { $0.id == change.id }), photos[index].draft[change.field] == change.after else { continue }
-            photos[index].draft[change.field] = change.before
+            guard let index = indices[change.id], updated[index].draft[change.field] == change.after else { continue }
+            updated[index].draft[change.field] = change.before
         }
+        photos = updated
         lastPaste = []
         status = "Letztes Einfügen rückgängig gemacht"
     }
@@ -472,9 +526,11 @@ private struct PasteChange {
     }
 
     func renameBatch(_ names: [UUID: String]) {
-        for index in photos.indices {
-            if let name = names[photos[index].id] { photos[index].draft[.filename] = name }
+        var updated = photos
+        for index in updated.indices {
+            if let name = names[updated[index].id] { updated[index].draft[.filename] = name }
         }
+        photos = updated
         status = "\(names.count) neue Dateinamen vorbereitet"
     }
 
@@ -488,6 +544,7 @@ private struct PasteChange {
             }
             return
         }
+        endFinal()
         failedReviews = []
         imageRevision &+= 1
         photos = []

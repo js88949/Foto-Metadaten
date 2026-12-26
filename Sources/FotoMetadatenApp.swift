@@ -113,12 +113,13 @@ struct ContentView: View {
                                 VStack(spacing: 0) {
                                     galleryHeader.fixedSize(horizontal: false, vertical: true)
                                     Divider()
-                                    GalleryView(store: store, gallery: gallery, mode: $mode)
+                                    GalleryView(store: store, gallery: gallery, mode: $mode,
+                                                resetFilters: resetFilters)
                                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                                 }
                                 .frame(minWidth: 365, idealWidth: 640)
                                 .frame(height: workspace.size.height, alignment: .top)
-                                if inspectorVisible, store.current != nil {
+                                if inspectorVisible, let id = store.selection, gallery.positions[id] != nil {
                                     inspector
                                         .frame(minWidth: 335, idealWidth: 420, maxWidth: 680)
                                         .frame(height: workspace.size.height, alignment: .top)
@@ -166,7 +167,14 @@ struct ContentView: View {
         }
         .environment(\.photoImageRevision, store.imageRevision)
         .toolbarRole(.editor)
-        .onChange(of: gallery.order) { _, order in if !showCompare { store.reconcileSelection(order: order) } }
+        .onChange(of: gallery.order, initial: true) { _, order in
+            if !showCompare { store.reconcileSelection(order: order) }
+        }
+        .onChange(of: store.gallerySelection) { _, selection in
+            // Folder refreshes can select a photo even when the filtered order is unchanged.
+            guard !showCompare, selection.ids.contains(where: { gallery.positions[$0] == nil }) else { return }
+            store.reconcileSelection(order: gallery.order)
+        }
         .onChange(of: store.finalRound?.members) { _, _ in
             rankOrder = false
             store.reconcileSelection(order: gallery.order)
@@ -338,6 +346,11 @@ struct ContentView: View {
         }.padding(11).background(.bar)
     }
 
+    private func resetFilters() {
+        filters = GalleryFilters()
+        query = ""
+    }
+
     private var filterMenu: some View {
         Menu {
             Picker("Bewertung", selection: $filters.rating) {
@@ -353,7 +366,9 @@ struct ContentView: View {
             Toggle("Nur Favoriten", isOn: $filters.favoritesOnly)
             Divider()
             Picker("Dateiformat", selection: $filters.format) {
-                ForEach(GalleryFormat.allCases) { Text($0.rawValue).tag($0) }
+                ForEach(GalleryFormat.allCases) { format in
+                    Text("\(format.rawValue) (\(galleryCache.count(for: format)))").tag(format)
+                }
             }
             ForEach(GalleryFilters.equipment) { field in
                 let options = galleryCache.options(for: field)

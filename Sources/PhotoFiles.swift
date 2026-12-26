@@ -7,13 +7,13 @@ struct PhotoFiles {
     private static let imageTypes = supported.union(["cr2", "cr3", "nef", "nrw", "arw", "dng", "orf", "rw2", "pef", "srw", "raw", "rwl"])
 
     static func isRaw(_ url: URL) -> Bool { url.pathExtension.lowercased() == "raf" }
+    private static let jpegExtensions = ["jpg", "jpeg", "jpe"]
+    static func isJPEG(_ url: URL) -> Bool { jpegExtensions.contains(url.pathExtension.lowercased()) }
 
     static func partner(of url: URL) -> URL? {
-        let ext = url.pathExtension.lowercased()
-        let jpeg = ["jpg", "jpeg", "jpe"]
-        guard isRaw(url) || jpeg.contains(ext) else { return nil }
+        guard isRaw(url) || isJPEG(url) else { return nil }
         let base = url.deletingPathExtension()
-        for suffix in isRaw(url) ? jpeg : ["raf"] {
+        for suffix in isRaw(url) ? jpegExtensions : ["raf"] {
             for spelling in [suffix.uppercased(), suffix] {
                 let candidate = base.appendingPathExtension(spelling)
                 if FileManager.default.fileExists(atPath: candidate.path) {

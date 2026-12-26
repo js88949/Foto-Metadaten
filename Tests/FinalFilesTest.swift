@@ -113,8 +113,16 @@ import Foundation
         precondition(gallery(.filename, descending: false, revision: 7).isEmpty)
         filters = GalleryFilters(format: .pair)
         precondition(gallery(.filename, descending: false, revision: 7) == [b])
+        filters.format = .jpeg
+        precondition(gallery(.filename, descending: false, revision: 7) == [a, b])
+        filters.format = .raw
+        precondition(gallery(.filename, descending: false, revision: 7) == [b])
+        precondition(cache.count(for: .jpeg) == 2 && cache.count(for: .raw) == 1 && cache.count(for: .pair) == 1)
         photos[1].rawPartner = nil
         precondition(gallery(.filename, descending: false, revision: 8).isEmpty)
+        precondition(cache.count(for: .raw) == 0 && cache.count(for: .pair) == 0)
+        let rawOnly = Photo(url: raf, metadata: Metadata())
+        precondition(GalleryFormat.raw.matches(rawOnly) && !GalleryFormat.jpeg.matches(rawOnly))
         filters = GalleryFilters(rating: .unrated, missingDate: true)
         photos[1].draft[.rating] = ""
         photos[1].draft[.date] = ""

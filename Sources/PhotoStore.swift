@@ -122,7 +122,11 @@ private struct PasteChange {
         if next != gallerySelection { gallerySelection = next }
     }
     func selectAll(order: [UUID]) { gallerySelection.selectAll(in: order) }
-    func reconcileSelection(order: [UUID]) { gallerySelection.reconcile(with: order, selectFirst: true) }
+    func reconcileSelection(order: [UUID]) {
+        var next = gallerySelection
+        next.reconcile(with: order, selectFirst: true)
+        if next != gallerySelection { gallerySelection = next }
+    }
 
     func reconcileCurrentFolder() {
         let visible = finalRound.map { round in photos.filter { round.members.contains($0.id) } } ?? folderPhotos

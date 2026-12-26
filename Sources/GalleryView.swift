@@ -56,6 +56,7 @@ struct GalleryView: View {
     @ObservedObject var store: PhotoStore
     let gallery: GallerySnapshot
     @Binding var mode: GalleryMode
+    var resetFilters: (() -> Void)? = nil
     @UIState private var showRaw = false
     @UIState private var zoom = 1.0
     @UIState private var pan = CGSize.zero
@@ -198,8 +199,9 @@ struct GalleryView: View {
                 }
             } else {
                 Text("Keine Fotos gefunden").font(.headline)
-                Text("Wähle einen Bildordner oder ändere den Filter.")
-                    .multilineTextAlignment(.center).foregroundStyle(.secondary)
+                if let resetFilters, store.finalRound == nil {
+                    Button("Suche und Filter zurücksetzen", action: resetFilters)
+                }
             }
         }.padding(20)
     }

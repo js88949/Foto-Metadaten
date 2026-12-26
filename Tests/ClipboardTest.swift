@@ -40,6 +40,10 @@ typealias UIState<Value> = SwiftUI.State<Value>
         precondition(store.confirmSaveAll && !store.busy, "Multi-photo save first asks for confirmation")
         store.resetAll()
         precondition(store.dirtyCount == 0)
+        store.reconcileSelection(order: [])
+        precondition(store.current == nil && store.selectedIDs.isEmpty && store.gallerySelection.anchor == nil)
+        store.reconcileSelection(order: [third.id])
+        precondition(store.selection == third.id && store.selectedIDs == [third.id])
         print("OK: Kopieren bleibt ohne Dateiänderung; Einfügen nur auf Zielfotos; Rückgängig; Mehrfachbestätigung")
     }
 }

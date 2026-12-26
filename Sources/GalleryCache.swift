@@ -9,11 +9,14 @@ enum GalleryFormat: String, CaseIterable, Identifiable {
     case all = "Alle Formate", jpeg = "JPEG", pair = "JPEG + RAF", raw = "RAF", other = "Andere Formate"
     var id: String { rawValue }
 
-    init(photo: Photo) {
-        if photo.rawPartner != nil { self = .pair }
-        else if photo.isRaw { self = .raw }
-        else if ["jpg", "jpeg", "jpe"].contains(photo.url.pathExtension.lowercased()) { self = .jpeg }
-        else { self = .other }
+    func matches(_ photo: Photo) -> Bool {
+        switch self {
+        case .all: return true
+        case .jpeg: return PhotoFiles.isJPEG(photo.url)
+        case .pair: return photo.rawPartner != nil
+        case .raw: return photo.isRaw || photo.rawPartner != nil
+        case .other: return !photo.isRaw && !PhotoFiles.isJPEG(photo.url)
+        }
     }
 }
 
@@ -41,7 +44,7 @@ struct GalleryFilters: Equatable {
 
     func matches(_ photo: Photo) -> Bool {
         guard rating.matches(photo.draft.rating), !favoritesOnly || photo.draft.isFavorite,
-              format == .all || format == GalleryFormat(photo: photo),
+              format.matches(photo),
               !missingLocation || photo.draft.coordinates == nil,
               !missingDate || photo.draft[.date].isEmpty else { return false }
         return values.allSatisfy { photo.draft[$0.key] == $0.value }
@@ -124,6 +127,20 @@ final class GalleryCache {
     private var indices: [Int] = []
     private var result = GallerySnapshot([])
     private var equipment: [Field: [String]] = [:]
+    private var formatCounts: [GalleryFormat: Int]?
+
+    /// Count gallery tiles, including pairs in both of their individual formats.
+    func count(for format: GalleryFormat) -> Int {
+        if let formatCounts { return formatCounts[format, default: 0] }
+        var counts: [GalleryFormat: Int] = [:]
+        for photo in previous where query?.inFolder(photo) == true {
+            for format in GalleryFormat.allCases where format.matches(photo) {
+                counts[format, default: 0] += 1
+            }
+        }
+        formatCounts = counts
+        return counts[format, default: 0]
+    }
 
     /// Use the whole folder so users can switch filters even when no images match.
     func options(for field: Field) -> [String] {
@@ -145,6 +162,7 @@ final class GalleryCache {
         }
         if self.revision != revision || query?.folder != key.folder || query?.recursive != key.recursive {
             equipment.removeAll()
+            formatCounts = nil
         }
         query = key
         self.revision = revision

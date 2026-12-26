@@ -36,6 +36,9 @@ struct FotoMetadatenApp: App {
             CommandGroup(replacing: .newItem) {
                 Button("Fotos hinzufügen …") { store.chooseFiles() }.keyboardShortcut("o")
                 Button("Ordner hinzufügen …") { store.chooseFiles(folder: true) }.keyboardShortcut("o", modifiers: [.command, .shift])
+                Button("Ordner aktualisieren") { store.refreshFolder() }
+                    .keyboardShortcut("r")
+                    .disabled(!store.canRefreshFolder)
             }
             CommandGroup(replacing: .saveItem) {
                 Button("Auswahl speichern") { store.requestSaveSelection() }
@@ -286,6 +289,14 @@ struct ContentView: View {
             HStack {
                 Label(store.activeFolder?.lastPathComponent ?? "Alle geladenen Fotos", systemImage: store.activeFolder == nil ? "photo.on.rectangle" : "folder")
                     .font(.headline).lineLimit(1)
+                if store.activeFolder != nil && store.finalRound == nil {
+                    Button { store.refreshFolder() } label: {
+                        Label("Aktualisieren", systemImage: "arrow.clockwise")
+                    }
+                    .fixedSize()
+                    .help("Ordner neu einlesen und neue Fotos hinzufügen (⌘R)")
+                    .disabled(!store.canRefreshFolder)
+                }
                 Spacer()
                 Picker("Ansicht", selection: $mode) {
                     ForEach(GalleryMode.allCases) { mode in Label(mode.rawValue, systemImage: mode.icon).tag(mode) }

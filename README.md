@@ -5,6 +5,7 @@ Eine native macOS-App zum Sichten, Vergleichen und Bearbeiten von Fotos und ihre
 ## Funktionen
 
 - Ordnerbrowser mit Bildraster und Einzelbildansicht mit Filmstreifen.
+- Mit **Aktualisieren** neben dem Ordnernamen oder **⌘R** den geöffneten Ordner neu einlesen. Neue Bilder erscheinen in der Galerie. Die Option **Unterordner einbeziehen** gilt auch beim Aktualisieren.
 - Mehrfachauswahl mit Shift und Cmd, Suche, Sortierung und Bewertungsfilter.
 - Vergleich von zwei bis vier Fotos mit synchronisiertem Zoom und Bildausschnitt.
 - Standortsuche über Apple Karten, manuelles Setzen eines Pins und Übertragung auf die Auswahl.

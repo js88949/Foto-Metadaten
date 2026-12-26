@@ -89,6 +89,19 @@ typealias UIState<Value> = SwiftUI.State<Value>
         precondition(store.photos[0].rawPartner == nil && store.photos[0].draft[.city] == "Bonn")
         print("OK: RAF nachträglich verknüpft und entfernt, JPEG-Entwurf erhalten")
 
+        let added = folder.appendingPathComponent("Nachträglich hinzugefügt.jpg")
+        try FileManager.default.copyItem(at: second, to: added)
+        store.selection = first
+        store.refreshFolder()
+        while store.busy { try await Task.sleep(nanoseconds: 25_000_000) }
+        precondition(store.photos.count == 3 && store.photos.contains { $0.url == added })
+        precondition(store.selection == first && store.current?.draft[.city] == "Bonn")
+        precondition(store.status.contains("1 neues Foto"))
+        store.refreshFolder()
+        while store.busy { try await Task.sleep(nanoseconds: 25_000_000) }
+        precondition(store.photos.count == 3 && store.status.contains("0 neue Fotos"))
+        print("OK: Geöffneten Ordner aktualisiert, neues JPEG einmal eingelesen, Auswahl und Entwurf erhalten")
+
         let loader = PhotoImageLoader()
         let thumbnail = PhotoImageRequest(url: jpeg, points: 155, scale: 2)
         async let one = loader.load(thumbnail)

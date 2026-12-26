@@ -44,8 +44,6 @@ struct FolderBrowserView: View {
                 }.font(.caption).padding([.top, .horizontal], 10)
                 Toggle("Unterordner einbeziehen", isOn: Binding(get: { store.includeSubfolders }, set: { store.setIncludeSubfolders($0) }))
                     .toggleStyle(.checkbox).font(.caption).padding(10)
-                Button { store.refreshFolder() } label: { Label("Ordner aktualisieren", systemImage: "arrow.clockwise") }
-                    .buttonStyle(.borderless).font(.caption).padding([.horizontal, .bottom], 10)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

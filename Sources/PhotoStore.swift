@@ -320,9 +320,10 @@ private struct PasteChange {
         importPhotos([url], recursive: includeSubfolders)
     }
 
+    var canRefreshFolder: Bool { activeFolder != nil && !busy && finalRound == nil }
+
     func refreshFolder() {
-        guard !busy, let folder = activeFolder else { return }
-        endFinal()
+        guard canRefreshFolder, let folder = activeFolder else { return }
         if let reviewTask {
             busy = true
             Task {
@@ -435,7 +436,14 @@ private struct PasteChange {
                 updated.removeAll { $0.isRaw && !$0.dirty && pairedPaths.contains($0.url.path) }
                 photos = updated
                 reconcileCurrentFolder()
-                status = result.isEmpty ? "\(folderPhotos.count) Fotos in der Ansicht" : "\(result.count) Fotos hinzugefügt"
+                if refreshExisting {
+                    let added = result.filter { !existing.contains($0.url.path) }.count
+                    let count = folderPhotos.count
+                    let newPhotos = added == 1 ? "1 neues Foto" : "\(added) neue Fotos"
+                    status = "Ordner aktualisiert · \(newPhotos) · \(count) insgesamt"
+                } else {
+                    status = result.isEmpty ? "\(folderPhotos.count) Fotos in der Ansicht" : "\(result.count) Fotos hinzugefügt"
+                }
             } catch {
                 alert = error.localizedDescription
                 status = "Ordner konnte nicht gelesen werden"

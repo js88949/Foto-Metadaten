@@ -33,14 +33,20 @@ typealias UIState<Value> = SwiftUI.State<Value>
         store.synchronizeReviews([first])
         let synchronized = await store.waitForReviews()
         precondition(synchronized && FileManager.default.fileExists(atPath: legacySidecar.path), "Bereits gespeicherte Sterne können ohne Änderung synchronisiert werden")
+        let previousStatus = store.status
+        store.selection = first
+        store.setRating(2, for: [first])
+        precondition(store.reviewSaving && store.photos[0].dirty)
+        precondition(store.dirtyCount == 0 && store.selectedDirtyCount == 0 && !store.hasUnsavedChanges(store.photos[0]))
         store.update(first, .city, "Bonn")
         store.update(first, .filename, "Bewusst noch ungespeichert")
-        store.setRating(2, for: [first])
         store.setRating(4, for: [first])
         store.toggleFavorites(for: [first])
+        precondition(store.dirtyCount == 1 && store.selectedDirtyCount == 1)
         precondition(store.reviewSaving && store.photos[0].draft.rating == 4 && store.photos[0].draft.isFavorite)
         let success = await store.waitForReviews()
         precondition(success && !store.reviewSaving, store.alert ?? "Autospeichern fehlgeschlagen")
+        precondition(store.status == previousStatus && store.dirtyCount == 1)
         let disk = try tool.read([jpeg, second], includeSidecars: false)
         precondition(disk[0].original.rating == 4 && disk[0].original.isFavorite)
         let sidecar = jpeg.deletingPathExtension().appendingPathExtension("xmp")
@@ -101,6 +107,15 @@ typealias UIState<Value> = SwiftUI.State<Value>
         while store.busy { try await Task.sleep(nanoseconds: 25_000_000) }
         precondition(store.photos.count == 3 && store.status.contains("0 neue Fotos"))
         print("OK: Geöffneten Ordner aktualisiert, neues JPEG einmal eingelesen, Auswahl und Entwurf erhalten")
+
+        let missing = Photo(url: folder.appendingPathComponent("Fehlt.jpg"), metadata: Metadata())
+        let failingStore = PhotoStore(exifTool: tool)
+        failingStore.photos = [missing]
+        failingStore.setRating(3, for: [missing.id])
+        precondition(failingStore.dirtyCount == 0)
+        let savedMissing = await failingStore.waitForReviews()
+        precondition(!savedMissing && failingStore.alert != nil && failingStore.dirtyCount == 1)
+        print("OK: Automatische Bewertungen ohne Statuswechsel, offene Änderungen und Fehler bleiben sichtbar")
 
         let loader = PhotoImageLoader()
         let thumbnail = PhotoImageRequest(url: jpeg, points: 155, scale: 2)

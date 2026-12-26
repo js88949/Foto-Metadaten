@@ -371,8 +371,8 @@ struct ContentView: View {
 
     private var statusBar: some View {
         HStack(spacing: 12) {
-            if store.busy || store.reviewSaving { ProgressView().controlSize(.small) }
-            Text(store.reviewSaving ? "Bewertungen werden automatisch gespeichert …" : store.status).foregroundStyle(.secondary).font(.caption).lineLimit(1)
+            if store.busy { ProgressView().controlSize(.small) }
+            Text(store.status).foregroundStyle(.secondary).font(.caption).lineLimit(1)
             Spacer()
             if !store.photos.isEmpty {
                 Toggle("Original sichern", isOn: $store.backup).toggleStyle(.checkbox).font(.caption)
@@ -436,17 +436,17 @@ struct MetadataEditor: View {
                         Text(photo.url.lastPathComponent).font(.callout).foregroundStyle(.secondary).lineLimit(1)
                     }
                     Spacer()
-                    if photo.dirty {
+                    if store.hasUnsavedChanges(photo) {
                         Button { store.reset(photo.id) } label: { Image(systemName: "arrow.uturn.backward") }
                             .help("Änderungen für dieses Foto zurücksetzen")
                     }
                 }
                 HStack {
-                    if photo.dirty { Label("Ungespeichert", systemImage: "circle.fill").font(.caption).foregroundStyle(Color.accentColor) }
+                    if store.hasUnsavedChanges(photo) { Label("Ungespeichert", systemImage: "circle.fill").font(.caption).foregroundStyle(Color.accentColor) }
                     else { Text("Gespeichert").font(.caption).foregroundStyle(.secondary) }
                     Spacer()
                     Button { if store.editSelected { store.requestSaveSelection() } else { store.save(only: photo.id) } } label: { Label(store.editSelected ? "Auswahl speichern" : "Dieses Foto speichern", systemImage: "checkmark") }
-                        .buttonStyle(.borderedProminent).disabled((store.editSelected ? store.selectedDirtyCount == 0 : !photo.dirty) || store.busy)
+                        .buttonStyle(.borderedProminent).disabled((store.editSelected ? store.selectedDirtyCount == 0 : !store.hasUnsavedChanges(photo)) || store.busy)
                 }
                 if showPreview { PhotoThumbnail(url: photo.url, size: 700).frame(height: 200) }
                 if let error = photo.error {

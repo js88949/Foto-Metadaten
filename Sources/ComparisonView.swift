@@ -33,7 +33,7 @@ struct ComparisonView: View {
                 Image(systemName: "plus.magnifyingglass").foregroundStyle(.secondary)
                 Text("\(Int(zoom * 100)) %").font(.callout.monospacedDigit()).frame(width: 54)
                 Button { store.requestSavePhotos(Set(ids)) } label: { Label("Auswahl speichern", systemImage: "checkmark") }
-                    .buttonStyle(.borderedProminent).disabled(!photos.contains(where: \.dirty) || store.busy)
+                    .buttonStyle(.borderedProminent).disabled(!photos.contains { store.hasUnsavedChanges($0) } || store.busy)
             }.padding(12).background(.bar)
             Divider()
             GeometryReader { geometry in
@@ -58,7 +58,7 @@ struct ComparisonView: View {
                                         }
                                     )).help("Bewertungen gelten für das JPEG.")
                                 }
-                                if photo.dirty { Circle().fill(Color.accentColor).frame(width: 6, height: 6).help("Ungespeicherte Änderung") }
+                                if store.hasUnsavedChanges(photo) { Circle().fill(Color.accentColor).frame(width: 6, height: 6).help("Ungespeicherte Änderung") }
                             }
                             SynchronizedPhoto(url: url, zoom: $zoom, pan: $pan)
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)

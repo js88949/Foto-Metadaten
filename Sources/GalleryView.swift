@@ -283,7 +283,7 @@ struct GalleryView: View {
                                             Label("\(store.displayedRating(photo))", systemImage: "star.fill").foregroundStyle(.orange)
                                         } else if photo.draft.rating > 0 { Label("\(photo.draft.rating)", systemImage: "star.fill").foregroundStyle(.yellow) }
                                         if photo.draft.isFavorite { Image(systemName: "heart.fill").foregroundStyle(.red) }
-                                        if photo.dirty { Circle().fill(Color.accentColor).frame(width: 6, height: 6) }
+                                        if store.hasUnsavedChanges(photo) { Circle().fill(Color.accentColor).frame(width: 6, height: 6) }
                                     }.font(.caption2).frame(height: 12)
                                 }.padding(4).frame(width: 112).background(store.selectedIDs.contains(photo.id) ? Color.accentColor.opacity(0.17) : Color.clear, in: RoundedRectangle(cornerRadius: 6))
                                     .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(store.selection == photo.id ? Color.accentColor : Color.clear, lineWidth: 2))
@@ -355,7 +355,7 @@ private struct GalleryTile: View {
                         Text(photo.draft[.filename] + "." + photo.url.pathExtension).font(.caption.weight(.medium)).lineLimit(1)
                         Spacer(minLength: 2)
                         if photo.error != nil { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).help(photo.error ?? "") }
-                        else if photo.dirty { Circle().fill(Color.accentColor).frame(width: 6, height: 6).help("Ungespeichert") }
+                        else if store.hasUnsavedChanges(photo) { Circle().fill(Color.accentColor).frame(width: 6, height: 6).help("Ungespeichert") }
                     }
                 }.contentShape(Rectangle())
             }

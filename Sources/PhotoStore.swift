@@ -106,7 +106,7 @@ private struct PasteChange {
     var selectedPhotos: [Photo] {
         selectedIDs.compactMap { indicesByID[$0] }.sorted().map { photos[$0] }
     }
-    var selectedDirtyCount: Int { selectedPhotos.filter(\.dirty).count }
+    var selectedDirtyCount: Int { selectedPhotos.filter { hasUnsavedChanges($0) }.count }
     var folderPhotos: [Photo] {
         guard let activeFolder else { return photos }
         let parent = activeFolder.path
@@ -135,9 +135,17 @@ private struct PasteChange {
         guard let selection, let index = indicesByID[selection] else { return nil }
         return photos[index]
     }
+    /// Pending automatic writes are invisible to the manual save controls.
+    /// Keep other edits and failed writes visible until they are saved.
+    func hasUnsavedChanges(_ photo: Photo) -> Bool {
+        guard photo.dirty else { return false }
+        guard pendingReviews.contains(photo.id) || inFlightReview == photo.id else { return true }
+        return photo.draft != photo.reviewEdit.draft
+    }
+
     var dirtyCount: Int {
         if let cachedDirtyCount { return cachedDirtyCount }
-        let count = photos.reduce(0) { $0 + ($1.dirty ? 1 : 0) }
+        let count = photos.reduce(0) { $0 + (hasUnsavedChanges($1) ? 1 : 0) }
         cachedDirtyCount = count
         return count
     }
@@ -226,6 +234,7 @@ private struct PasteChange {
     private func queueReviews(_ ids: Set<UUID>, force: Bool = false) {
         guard !ids.isEmpty else { return }
         pendingReviews.formUnion(ids)
+        cachedDirtyCount = nil
         if force { forcedReviews.formUnion(ids) }
         guard reviewTask == nil else { return }
         reviewSaving = true
@@ -268,7 +277,7 @@ private struct PasteChange {
         reviewSaving = false
         reviewTask = nil
         if !failures.isEmpty { alert = failures.values.sorted().prefix(8).joined(separator: "\n\n") }
-        if !busy { status = failures.isEmpty ? "Bewertungen automatisch gespeichert" : "Bewertungen konnten nicht vollständig gespeichert werden" }
+        if !busy && !failures.isEmpty { status = "Bewertungen konnten nicht vollständig gespeichert werden" }
     }
 
     func waitForReviews() async -> Bool {
@@ -287,7 +296,7 @@ private struct PasteChange {
 
     func requestSavePhotos(_ targetIDs: Set<UUID>) {
         guard !busy else { return }
-        let ids = Set(photos.filter { targetIDs.contains($0.id) && $0.dirty }.map(\.id))
+        let ids = Set(photos.filter { targetIDs.contains($0.id) && hasUnsavedChanges($0) }.map(\.id))
         guard !ids.isEmpty else { return }
         pendingSaveIDs = ids
         if ids.count > 1 { confirmSaveAll = true }

@@ -71,17 +71,62 @@ import Foundation
             Photo(id: b, url: jpeg, metadata: Metadata(values: [.filename: "b", .rating: "4"]))
         ]
         let query = GalleryQuery(folder: nil, recursive: false, term: "", sort: .rating,
-                                 minRating: 4, favoritesOnly: false, finalists: nil, rankings: nil)
-        precondition(cache.photos(for: query, revision: 1, source: photos).map(\.id) == [a, b])
+                                 descending: true, filters: GalleryFilters(rating: .minimum(4)), finalists: nil, rankings: nil)
+        precondition(cache.snapshot(for: query, revision: 1, source: photos).order == [a, b])
         photos[1].draft[.rating] = "5"
-        precondition(cache.photos(for: query, revision: 2, source: photos).map(\.id) == [b, a])
+        precondition(cache.snapshot(for: query, revision: 2, source: photos).order == [b, a])
         photos[0].draft[.rating] = "2"
-        precondition(cache.photos(for: query, revision: 3, source: photos).map(\.id) == [b])
+        precondition(cache.snapshot(for: query, revision: 3, source: photos).order == [b])
         photos[1].error = "Test"
-        precondition(cache.photos(for: query, revision: 4, source: photos).first?.error == "Test")
+        precondition(cache.snapshot(for: query, revision: 4, source: photos).photos.first?.error == "Test")
         let ranked = GalleryQuery(folder: nil, recursive: false, term: "", sort: .rating,
-                                  minRating: 4, favoritesOnly: false, finalists: [a, b], rankings: [a: 5, b: 2])
-        precondition(cache.photos(for: ranked, revision: 4, source: photos).map(\.id) == [a, b])
-        print("Finalrunde, Dateiaktionen und Galerie erfolgreich geprüft.")
+                                  descending: true, filters: GalleryFilters(rating: .minimum(4)), finalists: [a, b], rankings: [a: 5, b: 2])
+        precondition(cache.snapshot(for: ranked, revision: 4, source: photos).order == [a, b])
+        let snapshot = cache.snapshot(for: query, revision: 5, source: photos)
+        precondition(snapshot.selected([a, b]).map(\.id) == [b])
+        precondition(snapshot.positions[b] == 0 && snapshot.positions[a] == nil)
+        var filters = GalleryFilters()
+        func gallery(_ sort: GallerySort, descending: Bool, revision: Int = 6) -> [UUID] {
+            let query = GalleryQuery(folder: nil, recursive: false, term: "", sort: sort,
+                                     descending: descending, filters: filters, finalists: nil, rankings: nil)
+            return cache.snapshot(for: query, revision: revision, source: photos).order
+        }
+        photos[0].draft[.model] = "X-T3"
+        photos[1].draft[.model] = "OM-1"
+        photos[1].draft[.date] = "2024-01-01"
+        photos[0].draft[.date] = "2025-01-01"
+        photos[1].rawPartner = raf
+        precondition(gallery(.filename, descending: false) == [a, b])
+        precondition(gallery(.filename, descending: true) == [b, a])
+        precondition(gallery(.date, descending: false) == [b, a])
+        precondition(gallery(.date, descending: true) == [a, b])
+        precondition(gallery(.rating, descending: false) == [a, b])
+        precondition(gallery(.rating, descending: true) == [b, a])
+        filters.rating = .exact(2)
+        filters.values[.model] = "X-T3"
+        filters.format = .jpeg
+        filters.missingLocation = true
+        precondition(gallery(.filename, descending: false) == [a])
+        precondition(cache.options(for: .model) == ["OM-1", "X-T3"])
+        photos[0].draft[.latitude] = "50"
+        photos[0].draft[.longitude] = "7"
+        precondition(gallery(.filename, descending: false, revision: 7).isEmpty)
+        filters = GalleryFilters(format: .pair)
+        precondition(gallery(.filename, descending: false, revision: 7) == [b])
+        filters.format = .jpeg
+        precondition(gallery(.filename, descending: false, revision: 7) == [a, b])
+        filters.format = .raw
+        precondition(gallery(.filename, descending: false, revision: 7) == [b])
+        precondition(cache.count(for: .jpeg) == 2 && cache.count(for: .raw) == 1 && cache.count(for: .pair) == 1)
+        photos[1].rawPartner = nil
+        precondition(gallery(.filename, descending: false, revision: 8).isEmpty)
+        precondition(cache.count(for: .raw) == 0 && cache.count(for: .pair) == 0)
+        let rawOnly = Photo(url: raf, metadata: Metadata())
+        precondition(GalleryFormat.raw.matches(rawOnly) && !GalleryFormat.jpeg.matches(rawOnly))
+        filters = GalleryFilters(rating: .unrated, missingDate: true)
+        photos[1].draft[.rating] = ""
+        photos[1].draft[.date] = ""
+        precondition(gallery(.filename, descending: false, revision: 9) == [b])
+        print("Finalrunde, Dateiaktionen, Filter und Sortierrichtung erfolgreich geprüft.")
     }
 }

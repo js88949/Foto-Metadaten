@@ -5,7 +5,10 @@ Eine native macOS-App zum Sichten, Vergleichen und Bearbeiten von Fotos und ihre
 ## Funktionen
 
 - Ordnerbrowser mit Bildraster und Einzelbildansicht mit Filmstreifen.
-- Mehrfachauswahl mit Shift und Cmd, Suche, Sortierung und Bewertungsfilter.
+- Mit **Aktualisieren** neben dem Ordnernamen oder **⌘R** den geöffneten Ordner neu einlesen. Neue Bilder erscheinen in der Galerie. Die Option **Unterordner einbeziehen** gilt auch beim Aktualisieren.
+- Mehrfachauswahl mit Shift und Cmd, Dateinamensuche und Sortierung nach Dateiname, Aufnahmedatum oder Bewertung. Der Pfeil neben der Sortierung wechselt zwischen aufsteigend und absteigend.
+- Kombinierbare Filter für Sterne, Favoriten, Dateiformat, Kamera, Objektiv, Film sowie fehlenden Standort oder fehlendes Aufnahmedatum.
+- Beim Wechsel zwischen Raster und Einzelbild bleibt die Scrollposition erhalten. Nach dem Wechsel zu einem anderen Foto im Filmstreifen zeigt das Raster dessen Position.
 - Vergleich von zwei bis vier Fotos mit synchronisiertem Zoom und Bildausschnitt.
 - Standortsuche über Apple Karten, manuelles Setzen eines Pins und Übertragung auf die Auswahl.
 - Bearbeitung von Aufnahmedatum, Kameradaten, Film, Objektiv, Beschreibung und Dateinamen.
@@ -28,7 +31,7 @@ Ein RAF und ein JPEG mit gleichem Basisnamen im selben Ordner erscheinen als ein
 
 ## Voraussetzungen
 
-- Mac mit Apple Silicon (arm64), macOS 14 oder neuer.
+- Mac mit Apple Silicon (arm64), macOS 14 oder neuer. Das Build-Skript erzeugt eine native Mac-App. Die Oberfläche verwendet SwiftUI, AppKit und MapKit, die Bildvorschau ImageIO.
 - Aktuelle Xcode Command Line Tools mit einem macOS SDK, das die von der App genutzten SwiftUI- und MapKit-APIs enthält.
 - [Homebrew](https://brew.sh/) zum Installieren von ExifTool.
 - Python 3 (für die App-Icon-Erzeugung) und das mit macOS gelieferte Perl.
@@ -44,7 +47,7 @@ brew install exiftool
 open build/Foto-Metadaten.app
 ```
 
-Das Build-Skript kompiliert die App mit `swiftc`, erstellt das App-Paket und bündelt ExifTool inklusive der benötigten Perl-Module. Danach wird die App lokal ad-hoc signiert. Auf dem Ziel-Mac ist keine separate Homebrew-Installation nötig, um das fertige App-Paket zu starten.
+Das Build-Skript kompiliert die App mit `swiftc` und bündelt ExifTool inklusive der benötigten Perl-Module. Es signiert die App lokal ad hoc und prüft die Signatur, bevor es das bisherige App-Paket ersetzt. Auf dem Ziel-Mac ist keine separate Homebrew-Installation nötig.
 
 Falls ExifTool an einem anderen Ort installiert ist, kann der Pfad für den Build gesetzt werden:
 
@@ -70,8 +73,12 @@ Die Tests erzeugen ihre eigenen Testbilder in einem temporären Verzeichnis im B
 | `Sources/ComparisonView.swift` | Synchronisierter Vergleich |
 | `Sources/LocationView.swift` | Apple-Kartenansicht und Ortsuche |
 | `Sources/GallerySelection.swift` | Mehrfachauswahl und Bereichsauswahl |
+| `Sources/GalleryCache.swift` | Filterung, Sortierung und Wiederverwendung der Galerieansicht |
+| `Sources/FinalRound.swift` | Finalwertung und Auswahl der bestbewerteten Fotos |
 | `Sources/PhotoImage.swift` | Bilddekodierung, Cache und Vorschauen |
 | `Sources/PhotoStore.swift` | Foto-, Auswahl- und Bearbeitungszustand, Speichervorgänge |
+| `Sources/PhotoStore+Files.swift` | Zwischenablage, Zielordner und Dateiübertragung |
+| `Sources/PhotoFiles.swift` | RAF/JPEG-Paare und zugehörige Begleitdateien |
 | `Sources/Metadata.swift` | Metadatenmodell, ExifTool und XMP-Begleitdateien |
 | `Tests/` | Regressionstests |
 | `Tools/` | App-Icon-Erzeugung |
@@ -84,4 +91,4 @@ Der Stand entspricht Version 1.3.0. JPEG, TIFF, PNG, HEIC/HEIF und WebP werden u
 
 Änderungen an Metadaten sollen ohne erneute Komprimierung der Bilddaten erfolgen. Insbesondere beim Schreiben von Bewertungen und XMP sind bereits vorhandene, fremde Metadaten zu erhalten. Bitte neue Änderungen zunächst mit Kopien oder künstlichen Testbildern prüfen.
 
-`build/` enthält generierte Dateien und wird über `.gitignore` vom Repository ausgeschlossen. ExifTool ist eine externe Abhängigkeit und wird beim Build bezogen. Die Lizenzinformationen von ExifTool liegen im gebauten App-Paket unter `Contents/Resources/ExifTool/README`. Der eigene Quellcode steht unter der MIT-Lizenz (siehe `LICENSE`).
+Nach einem erfolgreichen Build enthält `build/` die App und den Swift-Modulcache. Die Skripte entfernen ihre temporären Arbeitsverzeichnisse beim Beenden. Git ignoriert den gesamten Build-Ordner. Die Lizenzinformationen von ExifTool liegen im App-Paket unter `Contents/Resources/ExifTool/README`. Der eigene Quellcode steht unter der MIT-Lizenz (siehe `LICENSE`).

@@ -36,6 +36,7 @@ struct GallerySelection: Equatable {
     }
 
     mutating func reconcile(with order: [UUID], selectFirst: Bool = false) {
+        guard !order.isEmpty else { self = GallerySelection(); return }
         ids.formIntersection(order)
         if let current = active, ids.contains(current) { } else { active = order.first(where: { ids.contains($0) }) }
         if let current = anchor, order.contains(current) { } else { anchor = active }

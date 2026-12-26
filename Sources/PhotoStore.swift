@@ -16,7 +16,22 @@ private struct PasteChange {
 }
 
 @MainActor final class PhotoStore: ObservableObject {
-    @Published var photos: [Photo] = [] { didSet { photoRevision &+= 1 } }
+    @Published var photos: [Photo] = [] {
+        didSet {
+            photoRevision &+= 1
+            cachedIndices = nil
+            cachedDirtyCount = nil
+        }
+    }
+    private var cachedIndices: [UUID: Int]?
+    private var cachedDirtyCount: Int?
+
+    private var indicesByID: [UUID: Int] {
+        if let cachedIndices { return cachedIndices }
+        let indices = Dictionary(uniqueKeysWithValues: photos.enumerated().map { ($0.element.id, $0.offset) })
+        cachedIndices = indices
+        return indices
+    }
     private(set) var photoRevision = 0
     @Published private(set) var imageRevision = 0
     @Published private(set) var reviewSaving = false
@@ -88,8 +103,10 @@ private struct PasteChange {
         }
     }
     var selectedIDs: Set<UUID> { gallerySelection.ids }
-    var selectedPhotos: [Photo] { photos.filter { selectedIDs.contains($0.id) } }
-    var selectedDirtyCount: Int { selectedPhotos.filter(\.dirty).count }
+    var selectedPhotos: [Photo] {
+        selectedIDs.compactMap { indicesByID[$0] }.sorted().map { photos[$0] }
+    }
+    var selectedDirtyCount: Int { selectedPhotos.filter { hasUnsavedChanges($0) }.count }
     var folderPhotos: [Photo] {
         guard let activeFolder else { return photos }
         let parent = activeFolder.path
@@ -100,10 +117,16 @@ private struct PasteChange {
     }
 
     func selectPhoto(_ id: UUID, order: [UUID], extending: Bool = false, toggling: Bool = false) {
-        gallerySelection.select(id, in: order, extending: extending, toggling: toggling)
+        var next = gallerySelection
+        next.select(id, in: order, extending: extending, toggling: toggling)
+        if next != gallerySelection { gallerySelection = next }
     }
     func selectAll(order: [UUID]) { gallerySelection.selectAll(in: order) }
-    func reconcileSelection(order: [UUID]) { gallerySelection.reconcile(with: order, selectFirst: true) }
+    func reconcileSelection(order: [UUID]) {
+        var next = gallerySelection
+        next.reconcile(with: order, selectFirst: true)
+        if next != gallerySelection { gallerySelection = next }
+    }
 
     func reconcileCurrentFolder() {
         let visible = finalRound.map { round in photos.filter { round.members.contains($0.id) } } ?? folderPhotos
@@ -112,8 +135,24 @@ private struct PasteChange {
 
     var canUndoPaste: Bool { !lastPaste.isEmpty }
 
-    var current: Photo? { photos.first { $0.id == selection } }
-    var dirtyCount: Int { photos.filter(\.dirty).count }
+    var current: Photo? {
+        guard let selection, let index = indicesByID[selection] else { return nil }
+        return photos[index]
+    }
+    /// Pending automatic writes are invisible to the manual save controls.
+    /// Keep other edits and failed writes visible until they are saved.
+    func hasUnsavedChanges(_ photo: Photo) -> Bool {
+        guard photo.dirty else { return false }
+        guard pendingReviews.contains(photo.id) || inFlightReview == photo.id else { return true }
+        return photo.draft != photo.reviewEdit.draft
+    }
+
+    var dirtyCount: Int {
+        if let cachedDirtyCount { return cachedDirtyCount }
+        let count = photos.reduce(0) { $0 + (hasUnsavedChanges($1) ? 1 : 0) }
+        cachedDirtyCount = count
+        return count
+    }
 
     func update(_ id: UUID, _ field: Field, _ value: String) {
         guard let index = photos.firstIndex(where: { $0.id == id }) else { return }
@@ -135,7 +174,8 @@ private struct PasteChange {
 
     func inspectorValue(_ id: UUID, _ field: Field) -> String {
         if isMixed(field) { return "" }
-        return photos.first(where: { $0.id == id })?.draft[field] ?? ""
+        guard let index = indicesByID[id] else { return "" }
+        return photos[index].draft[field]
     }
 
     func isMixed(_ field: Field) -> Bool {
@@ -198,6 +238,7 @@ private struct PasteChange {
     private func queueReviews(_ ids: Set<UUID>, force: Bool = false) {
         guard !ids.isEmpty else { return }
         pendingReviews.formUnion(ids)
+        cachedDirtyCount = nil
         if force { forcedReviews.formUnion(ids) }
         guard reviewTask == nil else { return }
         reviewSaving = true
@@ -240,7 +281,7 @@ private struct PasteChange {
         reviewSaving = false
         reviewTask = nil
         if !failures.isEmpty { alert = failures.values.sorted().prefix(8).joined(separator: "\n\n") }
-        if !busy { status = failures.isEmpty ? "Bewertungen automatisch gespeichert" : "Bewertungen konnten nicht vollständig gespeichert werden" }
+        if !busy && !failures.isEmpty { status = "Bewertungen konnten nicht vollständig gespeichert werden" }
     }
 
     func waitForReviews() async -> Bool {
@@ -259,7 +300,7 @@ private struct PasteChange {
 
     func requestSavePhotos(_ targetIDs: Set<UUID>) {
         guard !busy else { return }
-        let ids = Set(photos.filter { targetIDs.contains($0.id) && $0.dirty }.map(\.id))
+        let ids = Set(photos.filter { targetIDs.contains($0.id) && hasUnsavedChanges($0) }.map(\.id))
         guard !ids.isEmpty else { return }
         pendingSaveIDs = ids
         if ids.count > 1 { confirmSaveAll = true }
@@ -320,9 +361,10 @@ private struct PasteChange {
         importPhotos([url], recursive: includeSubfolders)
     }
 
+    var canRefreshFolder: Bool { activeFolder != nil && !busy && finalRound == nil }
+
     func refreshFolder() {
-        guard !busy, let folder = activeFolder else { return }
-        endFinal()
+        guard canRefreshFolder, let folder = activeFolder else { return }
         if let reviewTask {
             busy = true
             Task {
@@ -364,17 +406,17 @@ private struct PasteChange {
         guard !busy else { return }
         busy = true
         status = "Fotos werden gelesen …"
-        let existing = refreshExisting ? Set<String>() : Set(photos.map { $0.url.path })
+        let existing = Set(photos.map { $0.url.path })
         let tool = exifTool
         Task {
             do {
-                let result = try await Task.detached(priority: .userInitiated) {
-                    var paths: Set<String> = existing
+                let (result, partners) = try await Task.detached(priority: .userInitiated) {
+                    var paths = Set<String>()
                     var urls: [URL] = []
                     let manager = FileManager.default
                     func add(_ url: URL) {
                         let url = url.standardizedFileURL.resolvingSymlinksInPath()
-                        guard ExifTool.supportedExtensions.contains(url.pathExtension.lowercased()),
+                        guard PhotoFiles.supported.contains(url.pathExtension.lowercased()),
                               (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
                               paths.insert(url.path).inserted else { return }
                         urls.append(url)
@@ -390,36 +432,59 @@ private struct PasteChange {
                             }
                         } else { add(input) }
                     }
-                    urls = PhotoFiles.compact(urls)
-                    urls.sort { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
-                    var result: [Photo] = []
-                    for start in stride(from: 0, to: urls.count, by: 100) {
-                        result += try tool.read(Array(urls[start..<min(start + 100, urls.count)]))
+                    // A RAF can arrive after its JPEG was already imported.
+                    // Link it without rereading the JPEG or replacing its draft.
+                    var partners: [String: URL] = [:]
+                    urls.removeAll { url in
+                        if !refreshExisting && existing.contains(url.path) { return true }
+                        guard PhotoFiles.isRaw(url), let jpeg = PhotoFiles.partner(of: url),
+                              paths.contains(jpeg.path) || existing.contains(jpeg.path) else { return false }
+                        partners[jpeg.path] = url
+                        return true
                     }
-                    return result
+                    urls.sort { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
+                    return (try tool.read(urls), partners)
                 }.value
+                var updated = photos
                 if refreshExisting {
                     imageRevision &+= 1
-                    var updated = photos
-                    var existingByPath = Dictionary(uniqueKeysWithValues: updated.enumerated().map { ($0.element.url.path, $0.offset) })
+                    let existingByPath = Dictionary(uniqueKeysWithValues: updated.enumerated().map { ($0.element.url.path, $0.offset) })
                     for photo in result {
                         if let index = existingByPath[photo.url.path] {
-                            if !updated[index].dirty { updated[index] = Photo(id: updated[index].id, url: photo.url, metadata: photo.original); updated[index].error = photo.error }
+                            if updated[index].dirty {
+                                updated[index].rawPartner = photo.rawPartner
+                            } else {
+                                updated[index].original = photo.original
+                                updated[index].draft = photo.draft
+                                updated[index].rawPartner = photo.rawPartner
+                                updated[index].error = photo.error
+                            }
                         } else {
-                            existingByPath[photo.url.path] = updated.count
                             updated.append(photo)
                         }
                     }
                     let scope = Set(folderPhotos.map(\.id))
                     updated.removeAll { scope.contains($0.id) && !$0.dirty && !FileManager.default.fileExists(atPath: $0.url.path) }
-                    photos = updated
-                } else { photos.append(contentsOf: result) }
-                if photos.contains(where: \.isRaw) {
-                    let visiblePaths = Set(PhotoFiles.compact(photos.map(\.url)).map(\.path))
-                    photos.removeAll { $0.isRaw && !$0.dirty && !visiblePaths.contains($0.url.path) }
+                } else {
+                    updated.append(contentsOf: result)
                 }
+                if !partners.isEmpty {
+                    for index in updated.indices {
+                        if let raw = partners[updated[index].url.path] { updated[index].rawPartner = raw }
+                    }
+                }
+                let pairedPaths = Set(updated.compactMap { $0.rawPartner?.path })
+                updated.removeAll { $0.isRaw && !$0.dirty && pairedPaths.contains($0.url.path) }
+                photos = updated
                 reconcileCurrentFolder()
-                status = result.isEmpty ? "\(folderPhotos.count) Fotos in der Ansicht" : "\(result.count) Fotos hinzugefügt"
+                if refreshExisting {
+                    let added = result.filter { !existing.contains($0.url.path) }.count
+                    let count = folderPhotos.count
+                    let newPhotos = added == 1 ? "1 neues Foto" : "\(added) neue Fotos"
+                    status = "Ordner aktualisiert · \(newPhotos) · \(count) insgesamt"
+                } else {
+                    status = result.isEmpty ? "\(folderPhotos.count) Fotos in der Ansicht" : "\(result.count) Fotos hinzugefügt"
+                }
             } catch {
                 alert = error.localizedDescription
                 status = "Ordner konnte nicht gelesen werden"

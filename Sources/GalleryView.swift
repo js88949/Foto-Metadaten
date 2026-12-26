@@ -40,25 +40,48 @@ struct RatingButtons: View {
     }
 }
 
+/// Give feedback on mouse-down, while keeping normal button activation on release.
+private struct PhotoButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .overlay {
+                RoundedRectangle(cornerRadius: 6)
+                    .strokeBorder(configuration.isPressed ? Color.accentColor : Color.clear, lineWidth: 2)
+                    .allowsHitTesting(false)
+            }
+    }
+}
+
 struct GalleryView: View {
     @ObservedObject var store: PhotoStore
-    let photos: [Photo]
+    let gallery: GallerySnapshot
     @Binding var mode: GalleryMode
+    var resetFilters: (() -> Void)? = nil
     @UIState private var showRaw = false
     @UIState private var zoom = 1.0
     @UIState private var pan = CGSize.zero
     @UIState private var thumbnailSize = 155.0
+    @UIState private var clickedID: UUID?
+    @UIState private var selectionOnLeavingGrid: UUID?
     @FocusState private var galleryFocused: Bool
     @Environment(\.displayScale) private var displayScale
     @Environment(\.photoImageRevision) private var revision
 
-    private var order: [UUID] { photos.map(\.id) }
+    private var photos: [Photo] { gallery.photos }
+    private var order: [UUID] { gallery.order }
     private var active: Photo? { store.current }
 
     private func select(_ id: UUID) {
         let flags = NSApp.currentEvent?.modifierFlags ?? []
+        clickedID = id
         store.selectPhoto(id, order: order, extending: flags.contains(.shift), toggling: flags.contains(.command))
         galleryFocused = true
+    }
+
+    private func revealSelection(_ id: UUID?, in reader: ScrollViewProxy, anchor: UnitPoint? = nil) {
+        defer { clickedID = nil }
+        // A clicked photo is already visible. Only navigation should move the viewport.
+        if let id, id != clickedID { reader.scrollTo(id, anchor: anchor) }
     }
 
     private func keyAction(_ key: KeyPress, columns: Int) -> KeyPress.Result {
@@ -110,8 +133,9 @@ struct GalleryView: View {
         default: return .ignored
         }
         guard !order.isEmpty else { return .ignored }
-        let index = active.flatMap { order.firstIndex(of: $0.id) } ?? 0
+        let index = active.flatMap { gallery.positions[$0.id] } ?? 0
         let next = max(0, min(order.count - 1, index + offset))
+        clickedID = nil
         store.selectPhoto(order[next], order: order, extending: key.modifiers.contains(.shift), toggling: key.modifiers.contains(.command))
         return .handled
     }
@@ -122,9 +146,17 @@ struct GalleryView: View {
                 if photos.isEmpty {
                     emptyGallery
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if mode == .grid {
-                    grid
-                } else { singleView }
+                } else {
+                    // Keep the scroll view mounted so returning restores the exact viewport.
+                    ZStack {
+                        grid
+                            .opacity(mode == .grid ? 1 : 0)
+                            .allowsHitTesting(mode == .grid)
+                            .accessibilityHidden(mode != .grid)
+                            .disabled(mode != .grid)
+                        if mode == .single { singleView }
+                    }
+                }
                 Divider()
                 HStack(spacing: 12) {
                     Text("\(photos.count) Fotos · \(store.selectedIDs.count) ausgewählt").font(.caption.monospacedDigit())
@@ -167,8 +199,9 @@ struct GalleryView: View {
                 }
             } else {
                 Text("Keine Fotos gefunden").font(.headline)
-                Text("Wähle einen Bildordner oder ändere den Filter.")
-                    .multilineTextAlignment(.center).foregroundStyle(.secondary)
+                if let resetFilters, store.finalRound == nil {
+                    Button("Suche und Filter zurücksetzen", action: resetFilters)
+                }
             }
         }.padding(20)
     }
@@ -178,13 +211,28 @@ struct GalleryView: View {
             ScrollView {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: thumbnailSize), spacing: 10)], spacing: 10) {
                     ForEach(photos) { photo in
-                        GalleryTile(store: store, photo: photo, score: store.finalRound == nil ? nil : store.displayedRating(photo), thumbnailSize: thumbnailSize, selected: store.selectedIDs.contains(photo.id), active: store.selection == photo.id, select: { select(photo.id) })
-                            .onTapGesture(count: 2) { store.selectPhoto(photo.id, order: order); mode = .single; galleryFocused = true }
-                            .id(photo.id)
+                        GalleryTile(store: store, photo: photo, score: store.finalRound == nil ? nil : store.displayedRating(photo),
+                                    thumbnailSize: thumbnailSize, selected: store.selectedIDs.contains(photo.id),
+                                    active: store.selection == photo.id, select: { select(photo.id) }) {
+                            store.selectPhoto(photo.id, order: order)
+                            mode = .single
+                            galleryFocused = true
+                        }
+                        .id(photo.id)
                     }
                 }.padding(12)
             }
-            .onChange(of: store.selection) { _, id in if let id { reader.scrollTo(id) } }
+            .onChange(of: store.selection) { _, id in
+                if mode == .grid { revealSelection(id, in: reader) }
+            }
+            .onChange(of: mode) { _, mode in
+                if mode == .single {
+                    selectionOnLeavingGrid = store.selection
+                } else if let id = store.selection, id != selectionOnLeavingGrid {
+                    // The filmstrip may have moved to another part of the folder.
+                    reader.scrollTo(id)
+                }
+            }
         }
     }
 
@@ -215,14 +263,13 @@ struct GalleryView: View {
                     let size = max(preview.size.width, preview.size.height)
                     let request = PhotoImageRequest(url: url, points: size, scale: displayScale, revision: revision, decodeRaw: PhotoFiles.isRaw(url))
                     SynchronizedPhoto(url: url, zoom: $zoom, pan: $pan)
-                        .id(active.id)
                         .help("Doppelklick zum Zoomen, ziehen zum Verschieben")
                         .frame(width: preview.size.width, height: preview.size.height)
                         .simultaneousGesture(TapGesture().onEnded { galleryFocused = true })
                         .task(id: request, priority: .utility) {
                             // Once the user pauses, prepare the neighboring images.
                             do { try await Task.sleep(nanoseconds: 250_000_000) } catch { return }
-                            guard let index = photos.firstIndex(where: { $0.id == active.id }) else { return }
+                            guard let index = gallery.positions[active.id] else { return }
                             for neighbor in [index + 1, index - 1] where photos.indices.contains(neighbor) {
                                 guard !Task.isCancelled else { return }
                                 _ = await PhotoImageLoader.shared.load(PhotoImageRequest(url: photos[neighbor].url, points: size, scale: displayScale, revision: revision))
@@ -232,7 +279,7 @@ struct GalleryView: View {
                 HStack {
                     Spacer()
                     Button { navigate(-1) } label: { Image(systemName: "chevron.left") }.disabled(order.first == active.id)
-                    Text("\((order.firstIndex(of: active.id) ?? 0) + 1) / \(order.count)").font(.caption.monospacedDigit())
+                    Text("\((gallery.positions[active.id] ?? 0) + 1) / \(order.count)").font(.caption.monospacedDigit())
                     Button { navigate(1) } label: { Image(systemName: "chevron.right") }.disabled(order.last == active.id)
                     Spacer()
                     Button("Einpassen") { zoom = 1; pan = .zero }.disabled(zoom == 1)
@@ -256,22 +303,23 @@ struct GalleryView: View {
                                             Label("\(store.displayedRating(photo))", systemImage: "star.fill").foregroundStyle(.orange)
                                         } else if photo.draft.rating > 0 { Label("\(photo.draft.rating)", systemImage: "star.fill").foregroundStyle(.yellow) }
                                         if photo.draft.isFavorite { Image(systemName: "heart.fill").foregroundStyle(.red) }
-                                        if photo.dirty { Circle().fill(Color.accentColor).frame(width: 6, height: 6) }
+                                        if store.hasUnsavedChanges(photo) { Circle().fill(Color.accentColor).frame(width: 6, height: 6) }
                                     }.font(.caption2).frame(height: 12)
                                 }.padding(4).frame(width: 112).background(store.selectedIDs.contains(photo.id) ? Color.accentColor.opacity(0.17) : Color.clear, in: RoundedRectangle(cornerRadius: 6))
                                     .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(store.selection == photo.id ? Color.accentColor : Color.clear, lineWidth: 2))
-                            }.buttonStyle(.plain).id(photo.id)
+                            }.buttonStyle(PhotoButtonStyle()).id(photo.id)
                         }
                     }.padding(8)
                 }.frame(height: 128)
-                .onChange(of: store.selection) { _, id in if let id { reader.scrollTo(id, anchor: .center) } }
+                .onChange(of: store.selection) { _, id in revealSelection(id, in: reader, anchor: .center) }
                 .onAppear { if let id = store.selection { reader.scrollTo(id, anchor: .center) } }
             }
         }
     }
 
     private func navigate(_ offset: Int) {
-        guard let id = active?.id, let index = order.firstIndex(of: id), order.indices.contains(index + offset) else { return }
+        guard let id = active?.id, let index = gallery.positions[id], order.indices.contains(index + offset) else { return }
+        clickedID = nil
         store.selectPhoto(order[index + offset], order: order)
         galleryFocused = true
     }
@@ -285,6 +333,28 @@ private struct GalleryTile: View {
     let selected: Bool
     let active: Bool
     let select: () -> Void
+    let open: () -> Void
+    @UIState private var pressed = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    // The grid border encloses the rating controls as well as the photo button.
+    private struct GridButtonStyle: ButtonStyle {
+        @Binding var pressed: Bool
+
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label
+                .onChange(of: configuration.isPressed) { _, value in pressed = value }
+        }
+    }
+
+    private var borderColor: Color {
+        if pressed || active { return .accentColor }
+        return selected ? Color.accentColor.opacity(0.55) : Color.secondary.opacity(0.16)
+    }
+
+    private var selectionAnimation: Animation? {
+        reduceMotion || pressed ? nil : .easeOut(duration: 0.06)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
@@ -303,17 +373,24 @@ private struct GalleryTile: View {
                                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading).padding(5)
                         }
                         if selected {
-                            Image(systemName: "checkmark.circle.fill").font(.title3).foregroundStyle(Color.accentColor).background(.regularMaterial, in: Circle()).padding(5)
+                            Image(systemName: "checkmark.circle.fill").font(.title3)
+                                .foregroundStyle(Color.accentColor).background(.regularMaterial, in: Circle()).padding(5)
+                                .allowsHitTesting(false)
+                                .transition(.opacity)
                         }
                     }
+                    .animation(selectionAnimation, value: selected)
                     HStack(spacing: 4) {
                         Text(photo.draft[.filename] + "." + photo.url.pathExtension).font(.caption.weight(.medium)).lineLimit(1)
                         Spacer(minLength: 2)
                         if photo.error != nil { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).help(photo.error ?? "") }
-                        else if photo.dirty { Circle().fill(Color.accentColor).frame(width: 6, height: 6).help("Ungespeichert") }
+                        else if store.hasUnsavedChanges(photo) { Circle().fill(Color.accentColor).frame(width: 6, height: 6).help("Ungespeichert") }
                     }
                 }.contentShape(Rectangle())
-            }.buttonStyle(.plain).help(photo.url.path)
+            }
+            .buttonStyle(GridButtonStyle(pressed: $pressed))
+            .simultaneousGesture(TapGesture(count: 2).onEnded { open() })
+            .help(photo.url.path)
             .contextMenu {
                 let targets = selected ? store.selectedPhotos.map(\.url) : [photo.url]
                 Button("Kopieren") { store.copyFiles(targets) }
@@ -324,8 +401,18 @@ private struct GalleryTile: View {
                 onRate: { store.rate($0, for: [photo.id]) }, onFavorite: { store.toggleFavorites(for: [photo.id]) })
         }
         .padding(7)
-        .background(selected ? Color.accentColor.opacity(0.15) : Color.clear, in: RoundedRectangle(cornerRadius: 9))
-        .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(active ? Color.accentColor : selected ? Color.accentColor.opacity(0.55) : Color.secondary.opacity(0.16), lineWidth: active ? 2 : 1))
+        .background {
+            RoundedRectangle(cornerRadius: 9)
+                .fill(Color.accentColor.opacity(0.15))
+                .opacity(pressed || selected ? 1 : 0)
+                .animation(selectionAnimation, value: pressed || selected)
+        }
+        .overlay {
+            RoundedRectangle(cornerRadius: 9)
+                .strokeBorder(borderColor, lineWidth: pressed || active ? 2 : 1)
+                .allowsHitTesting(false)
+                .animation(selectionAnimation, value: borderColor)
+        }
     }
 }
 

@@ -36,6 +36,9 @@ struct FotoMetadatenApp: App {
             CommandGroup(replacing: .newItem) {
                 Button("Fotos hinzufügen …") { store.chooseFiles() }.keyboardShortcut("o")
                 Button("Ordner hinzufügen …") { store.chooseFiles(folder: true) }.keyboardShortcut("o", modifiers: [.command, .shift])
+                Button("Ordner aktualisieren") { store.refreshFolder() }
+                    .keyboardShortcut("r")
+                    .disabled(!store.canRefreshFolder)
             }
             CommandGroup(replacing: .saveItem) {
                 Button("Auswahl speichern") { store.requestSaveSelection() }
@@ -67,24 +70,26 @@ struct ContentView: View {
     @UIState private var inspectorVisible = true
     @UIState private var query = ""
     @UIState private var sort = GallerySort.filename
-    @UIState private var minRating = 0
-    @UIState private var favoritesOnly = false
+    @UIState private var descending = false
+    @UIState private var filters = GalleryFilters()
     @UIState private var targetIDs: [UUID] = []
     @UIState private var galleryCache = GalleryCache()
     @UIState private var rankOrder = false
 
-    private var visiblePhotos: [Photo] {
+    private var gallery: GallerySnapshot {
         let key = GalleryQuery(folder: store.activeFolder?.path, recursive: store.includeSubfolders,
                                term: query.trimmingCharacters(in: .whitespacesAndNewlines), sort: sort,
-                               minRating: minRating, favoritesOnly: favoritesOnly, finalists: store.finalRound?.members,
+                               descending: descending, filters: filters, finalists: store.finalRound?.members,
                                rankings: rankOrder ? store.finalRound?.scores : nil)
-        return galleryCache.photos(for: key, revision: store.photoRevision, source: store.photos)
+        return galleryCache.snapshot(for: key, revision: store.photoRevision, source: store.photos)
     }
 
-    private var selectedInOrder: [Photo] { visiblePhotos.filter { store.selectedIDs.contains($0.id) } }
-    private var selectionRating: Int {
-        let values = Set(selectedInOrder.map { store.displayedRating($0) })
-        return values.count == 1 ? values.first ?? 0 : 0
+    private var visiblePhotos: [Photo] { gallery.photos }
+    private var selectedInOrder: [Photo] { gallery.selected(store.selectedIDs) }
+    private func selectionRating(_ photos: [Photo]) -> Int {
+        guard let first = photos.first else { return 0 }
+        let rating = store.displayedRating(first)
+        return photos.allSatisfy { store.displayedRating($0) == rating } ? rating : 0
     }
 
     var body: some View {
@@ -108,12 +113,13 @@ struct ContentView: View {
                                 VStack(spacing: 0) {
                                     galleryHeader.fixedSize(horizontal: false, vertical: true)
                                     Divider()
-                                    GalleryView(store: store, photos: visiblePhotos, mode: $mode)
+                                    GalleryView(store: store, gallery: gallery, mode: $mode,
+                                                resetFilters: resetFilters)
                                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                                 }
                                 .frame(minWidth: 365, idealWidth: 640)
                                 .frame(height: workspace.size.height, alignment: .top)
-                                if inspectorVisible, store.current != nil {
+                                if inspectorVisible, let id = store.selection, gallery.positions[id] != nil {
                                     inspector
                                         .frame(minWidth: 335, idealWidth: 420, maxWidth: 680)
                                         .frame(height: workspace.size.height, alignment: .top)
@@ -134,7 +140,7 @@ struct ContentView: View {
                 if showCompare {
                     ComparisonView(store: store, ids: targetIDs) {
                         showCompare = false
-                        store.reconcileSelection(order: visiblePhotos.map(\.id))
+                        store.reconcileSelection(order: gallery.order)
                     }
                     .background(.background)
                 }
@@ -161,12 +167,23 @@ struct ContentView: View {
         }
         .environment(\.photoImageRevision, store.imageRevision)
         .toolbarRole(.editor)
-        .onChange(of: visiblePhotos.map(\.id)) { _, order in if !showCompare { store.reconcileSelection(order: order) } }
+        .onChange(of: gallery.order, initial: true) { _, order in
+            if !showCompare { store.reconcileSelection(order: order) }
+        }
+        .onChange(of: store.gallerySelection) { _, selection in
+            // Folder refreshes can select a photo even when the filtered order is unchanged.
+            guard !showCompare, selection.ids.contains(where: { gallery.positions[$0] == nil }) else { return }
+            store.reconcileSelection(order: gallery.order)
+        }
         .onChange(of: store.finalRound?.members) { _, _ in
             rankOrder = false
-            store.reconcileSelection(order: visiblePhotos.map(\.id))
+            store.reconcileSelection(order: gallery.order)
         }
-        .onChange(of: store.activeFolder) { _, _ in query = ""; showCompare = false }
+        .onChange(of: store.activeFolder) { _, _ in
+            query = ""
+            filters.values.removeAll()
+            showCompare = false
+        }
         .onDrop(of: [UTType.fileURL.identifier], isTargeted: $dropTarget) { providers in
             guard !store.busy, !showCompare else { return false }
             let group = DispatchGroup()
@@ -206,10 +223,11 @@ struct ContentView: View {
     }
 
     private var actionBar: some View {
-        VStack(spacing: 6) {
+        let selected = selectedInOrder
+        return VStack(spacing: 6) {
             HStack(spacing: 10) {
                 Text("\(store.selectedIDs.count) ausgewählt").font(.callout.weight(.medium).monospacedDigit())
-                RatingButtons(rating: selectionRating, favorite: !selectedInOrder.isEmpty && selectedInOrder.allSatisfy { $0.draft.isFavorite },
+                RatingButtons(rating: selectionRating(selected), favorite: !selected.isEmpty && selected.allSatisfy { $0.draft.isFavorite },
                     final: store.finalRound != nil, onRate: { store.rate($0, for: store.selectedIDs) }, onFavorite: { store.toggleFavorites(for: store.selectedIDs) })
                     .disabled(store.selectedIDs.isEmpty || store.busy)
                     .help("Bewertung und Favorit für die ausgewählten Fotos")
@@ -235,7 +253,7 @@ struct ContentView: View {
                 } label: { Label("Dateien", systemImage: "folder") }
                     .fixedSize().disabled(store.busy)
                 Button { targetIDs = selectedInOrder.map(\.id); showRename = true } label: { Label("Umbenennen", systemImage: "textformat.123") }
-                    .disabled(store.selectedIDs.isEmpty || store.busy || selectedInOrder.contains { !$0.canRename })
+                    .disabled(store.selectedIDs.isEmpty || store.busy || selected.contains { !$0.canRename })
                 Spacer(minLength: 4)
                 Button { store.requestSaveSelection() } label: { Label("Auswahl speichern", systemImage: "checkmark") }
                     .buttonStyle(.borderedProminent).disabled(store.selectedDirtyCount == 0 || store.busy)
@@ -286,6 +304,14 @@ struct ContentView: View {
             HStack {
                 Label(store.activeFolder?.lastPathComponent ?? "Alle geladenen Fotos", systemImage: store.activeFolder == nil ? "photo.on.rectangle" : "folder")
                     .font(.headline).lineLimit(1)
+                if store.activeFolder != nil && store.finalRound == nil {
+                    Button { store.refreshFolder() } label: {
+                        Label("Aktualisieren", systemImage: "arrow.clockwise")
+                    }
+                    .fixedSize()
+                    .help("Ordner neu einlesen und neue Fotos hinzufügen (⌘R)")
+                    .disabled(!store.canRefreshFolder)
+                }
                 Spacer()
                 Picker("Ansicht", selection: $mode) {
                     ForEach(GalleryMode.allCases) { mode in Label(mode.rawValue, systemImage: mode.icon).tag(mode) }
@@ -298,22 +324,69 @@ struct ContentView: View {
                 HStack(spacing: 7) {
                     TextField("Dateiname suchen", text: $query).textFieldStyle(.roundedBorder)
                     Menu {
-                        Picker("Sortieren", selection: $sort) { ForEach(GallerySort.allCases) { Text($0.rawValue).tag($0) } }
-                        Divider()
-                        Picker("Mindestbewertung", selection: $minRating) {
-                            Text("Alle Bewertungen").tag(0)
-                            ForEach(1...5, id: \.self) { Text("Mindestens \($0) Sterne").tag($0) }
+                        Picker("Sortieren", selection: $sort) {
+                            ForEach(GallerySort.allCases) { Text($0.rawValue).tag($0) }
                         }
-                        Toggle("Nur Favoriten", isOn: $favoritesOnly)
                     } label: {
-                        Label("Filter", systemImage: minRating > 0 || favoritesOnly ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+                        Text(sort.rawValue)
                     }.fixedSize()
-                    if minRating > 0 || favoritesOnly {
-                        Button { minRating = 0; favoritesOnly = false } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.borderless).help("Filter zurücksetzen")
+                    .onChange(of: sort) { _, sort in descending = sort == .rating }
+                    Button { descending.toggle() } label: {
+                        Image(systemName: descending ? "arrow.down" : "arrow.up")
+                    }
+                    .help(descending ? "Absteigend sortiert. Aufsteigend sortieren" : "Aufsteigend sortiert. Absteigend sortieren")
+                    .accessibilityLabel(descending ? "Absteigend sortiert" : "Aufsteigend sortiert")
+                    filterMenu
+                    if filters != GalleryFilters() {
+                        Button { filters = GalleryFilters() } label: { Image(systemName: "xmark.circle.fill") }
+                            .buttonStyle(.borderless).help("Filter zurücksetzen")
                     }
                 }
             }
         }.padding(11).background(.bar)
+    }
+
+    private func resetFilters() {
+        filters = GalleryFilters()
+        query = ""
+    }
+
+    private var filterMenu: some View {
+        Menu {
+            Picker("Bewertung", selection: $filters.rating) {
+                Text("Alle Bewertungen").tag(GalleryRating.all)
+                Text("Ohne Sterne").tag(GalleryRating.unrated)
+                ForEach(1...5, id: \.self) { stars in
+                    Text("Genau \(stars) Sterne").tag(GalleryRating.exact(stars))
+                }
+                ForEach(1...4, id: \.self) { stars in
+                    Text("Mindestens \(stars) Sterne").tag(GalleryRating.minimum(stars))
+                }
+            }
+            Toggle("Nur Favoriten", isOn: $filters.favoritesOnly)
+            Divider()
+            Picker("Dateiformat", selection: $filters.format) {
+                ForEach(GalleryFormat.allCases) { format in
+                    Text("\(format.rawValue) (\(galleryCache.count(for: format)))").tag(format)
+                }
+            }
+            ForEach(GalleryFilters.equipment) { field in
+                let options = galleryCache.options(for: field)
+                Picker(field.label, selection: equipmentFilter(field)) {
+                    Text("Alle").tag("")
+                    ForEach(options, id: \.self) { Text($0).tag($0) }
+                }.disabled(options.isEmpty && filters.values[field] == nil)
+            }
+            Divider()
+            Toggle("Ohne Standort", isOn: $filters.missingLocation)
+            Toggle("Ohne Aufnahmedatum", isOn: $filters.missingDate)
+        } label: {
+            Label("Filter", systemImage: filters == GalleryFilters() ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
+        }.fixedSize()
+    }
+
+    private func equipmentFilter(_ field: Field) -> Binding<String> {
+        Binding(get: { filters.values[field] ?? "" }, set: { filters.values[field] = $0.isEmpty ? nil : $0 })
     }
 
     private var inspector: some View {
@@ -357,8 +430,8 @@ struct ContentView: View {
 
     private var statusBar: some View {
         HStack(spacing: 12) {
-            if store.busy || store.reviewSaving { ProgressView().controlSize(.small) }
-            Text(store.reviewSaving ? "Bewertungen werden automatisch gespeichert …" : store.status).foregroundStyle(.secondary).font(.caption).lineLimit(1)
+            if store.busy { ProgressView().controlSize(.small) }
+            Text(store.status).foregroundStyle(.secondary).font(.caption).lineLimit(1)
             Spacer()
             if !store.photos.isEmpty {
                 Toggle("Original sichern", isOn: $store.backup).toggleStyle(.checkbox).font(.caption)
@@ -390,6 +463,34 @@ struct ContentView: View {
     }
 }
 
+/// Keep the outline inside the field so focus never changes the layout.
+struct InspectorField: ViewModifier {
+    @FocusState private var focused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isEnabled) private var enabled
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+        let highlighted = focused && enabled
+        content
+            .textFieldStyle(.plain)
+            .focusEffectDisabled()
+            .focused($focused)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(Color(nsColor: .textBackgroundColor), in: shape)
+            .overlay {
+                shape.strokeBorder(Color.secondary.opacity(0.25), lineWidth: 1)
+                    .overlay {
+                        shape.strokeBorder(Color.accentColor, lineWidth: 1.5)
+                            .opacity(highlighted ? 1 : 0)
+                            .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: highlighted)
+                    }
+                    .allowsHitTesting(false)
+            }
+    }
+}
+
 struct MetadataEditor: View {
     @ObservedObject var store: PhotoStore
     let photo: Photo
@@ -405,7 +506,10 @@ struct MetadataEditor: View {
                 Text(field.label).font(.caption.weight(.medium)).foregroundStyle(.secondary)
                 if photo.draft.changed(from: photo.original, field) { Circle().fill(Color.accentColor).frame(width: 5, height: 5) }
             }
-            TextField(store.isMixed(field) ? "Verschiedene Werte" : field.placeholder, text: binding(field)).textFieldStyle(.roundedBorder).disabled(store.editSelected && field == .filename)
+            TextField(store.isMixed(field) ? "Verschiedene Werte" : field.placeholder, text: binding(field))
+                .modifier(InspectorField())
+                .accessibilityLabel(field.label)
+                .disabled(store.editSelected && field == .filename)
         }
     }
 
@@ -422,17 +526,17 @@ struct MetadataEditor: View {
                         Text(photo.url.lastPathComponent).font(.callout).foregroundStyle(.secondary).lineLimit(1)
                     }
                     Spacer()
-                    if photo.dirty {
+                    if store.hasUnsavedChanges(photo) {
                         Button { store.reset(photo.id) } label: { Image(systemName: "arrow.uturn.backward") }
                             .help("Änderungen für dieses Foto zurücksetzen")
                     }
                 }
                 HStack {
-                    if photo.dirty { Label("Ungespeichert", systemImage: "circle.fill").font(.caption).foregroundStyle(Color.accentColor) }
+                    if store.hasUnsavedChanges(photo) { Label("Ungespeichert", systemImage: "circle.fill").font(.caption).foregroundStyle(Color.accentColor) }
                     else { Text("Gespeichert").font(.caption).foregroundStyle(.secondary) }
                     Spacer()
                     Button { if store.editSelected { store.requestSaveSelection() } else { store.save(only: photo.id) } } label: { Label(store.editSelected ? "Auswahl speichern" : "Dieses Foto speichern", systemImage: "checkmark") }
-                        .buttonStyle(.borderedProminent).disabled((store.editSelected ? store.selectedDirtyCount == 0 : !photo.dirty) || store.busy)
+                        .buttonStyle(.borderedProminent).disabled((store.editSelected ? store.selectedDirtyCount == 0 : !store.hasUnsavedChanges(photo)) || store.busy)
                 }
                 if showPreview { PhotoThumbnail(url: photo.url, size: 700).frame(height: 200) }
                 if let error = photo.error {
@@ -458,7 +562,9 @@ struct MetadataEditor: View {
                 VStack(alignment: .leading, spacing: 5) {
                     Text("Beschreibung").font(.caption.weight(.medium)).foregroundStyle(.secondary)
                     TextEditor(text: binding(.description)).font(.body).frame(minHeight: 68, maxHeight: 120)
-                        .padding(3).overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.quaternary))
+                        .scrollContentBackground(.hidden)
+                        .modifier(InspectorField())
+                        .accessibilityLabel("Beschreibung")
                 }
                 HStack(spacing: 12) { field(.artist); field(.copyright) }
             }

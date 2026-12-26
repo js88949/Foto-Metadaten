@@ -331,6 +331,10 @@ private struct GalleryTile: View {
         return selected ? Color.accentColor.opacity(0.55) : Color.secondary.opacity(0.16)
     }
 
+    private var selectionAnimation: Animation? {
+        reduceMotion || pressed ? nil : .easeOut(duration: 0.06)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             Button(action: select) {
@@ -347,12 +351,14 @@ private struct GalleryTile: View {
                                 .padding(4).background(.black.opacity(0.75), in: Capsule())
                                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading).padding(5)
                         }
-                        Image(systemName: "checkmark.circle.fill").font(.title3)
-                            .foregroundStyle(Color.accentColor).background(.regularMaterial, in: Circle()).padding(5)
-                            .opacity(selected ? 1 : 0)
-                            .allowsHitTesting(false)
-                            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: selected)
+                        if selected {
+                            Image(systemName: "checkmark.circle.fill").font(.title3)
+                                .foregroundStyle(Color.accentColor).background(.regularMaterial, in: Circle()).padding(5)
+                                .allowsHitTesting(false)
+                                .transition(.opacity)
+                        }
                     }
+                    .animation(selectionAnimation, value: selected)
                     HStack(spacing: 4) {
                         Text(photo.draft[.filename] + "." + photo.url.pathExtension).font(.caption.weight(.medium)).lineLimit(1)
                         Spacer(minLength: 2)
@@ -378,13 +384,13 @@ private struct GalleryTile: View {
             RoundedRectangle(cornerRadius: 9)
                 .fill(Color.accentColor.opacity(0.15))
                 .opacity(pressed || selected ? 1 : 0)
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: pressed || selected)
+                .animation(selectionAnimation, value: pressed || selected)
         }
         .overlay {
             RoundedRectangle(cornerRadius: 9)
                 .strokeBorder(borderColor, lineWidth: pressed || active ? 2 : 1)
                 .allowsHitTesting(false)
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: borderColor)
+                .animation(selectionAnimation, value: borderColor)
         }
     }
 }

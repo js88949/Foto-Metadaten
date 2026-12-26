@@ -364,17 +364,17 @@ private struct PasteChange {
         guard !busy else { return }
         busy = true
         status = "Fotos werden gelesen …"
-        let existing = refreshExisting ? Set<String>() : Set(photos.map { $0.url.path })
+        let existing = Set(photos.map { $0.url.path })
         let tool = exifTool
         Task {
             do {
-                let result = try await Task.detached(priority: .userInitiated) {
-                    var paths: Set<String> = existing
+                let (result, partners) = try await Task.detached(priority: .userInitiated) {
+                    var paths = Set<String>()
                     var urls: [URL] = []
                     let manager = FileManager.default
                     func add(_ url: URL) {
                         let url = url.standardizedFileURL.resolvingSymlinksInPath()
-                        guard ExifTool.supportedExtensions.contains(url.pathExtension.lowercased()),
+                        guard PhotoFiles.supported.contains(url.pathExtension.lowercased()),
                               (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
                               paths.insert(url.path).inserted else { return }
                         urls.append(url)
@@ -390,34 +390,50 @@ private struct PasteChange {
                             }
                         } else { add(input) }
                     }
-                    urls = PhotoFiles.compact(urls)
-                    urls.sort { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
-                    var result: [Photo] = []
-                    for start in stride(from: 0, to: urls.count, by: 100) {
-                        result += try tool.read(Array(urls[start..<min(start + 100, urls.count)]))
+                    // A RAF can arrive after its JPEG was already imported.
+                    // Link it without rereading the JPEG or replacing its draft.
+                    var partners: [String: URL] = [:]
+                    urls.removeAll { url in
+                        if !refreshExisting && existing.contains(url.path) { return true }
+                        guard PhotoFiles.isRaw(url), let jpeg = PhotoFiles.partner(of: url),
+                              paths.contains(jpeg.path) || existing.contains(jpeg.path) else { return false }
+                        partners[jpeg.path] = url
+                        return true
                     }
-                    return result
+                    urls.sort { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
+                    return (try tool.read(urls), partners)
                 }.value
+                var updated = photos
                 if refreshExisting {
                     imageRevision &+= 1
-                    var updated = photos
-                    var existingByPath = Dictionary(uniqueKeysWithValues: updated.enumerated().map { ($0.element.url.path, $0.offset) })
+                    let existingByPath = Dictionary(uniqueKeysWithValues: updated.enumerated().map { ($0.element.url.path, $0.offset) })
                     for photo in result {
                         if let index = existingByPath[photo.url.path] {
-                            if !updated[index].dirty { updated[index] = Photo(id: updated[index].id, url: photo.url, metadata: photo.original); updated[index].error = photo.error }
+                            if updated[index].dirty {
+                                updated[index].rawPartner = photo.rawPartner
+                            } else {
+                                updated[index].original = photo.original
+                                updated[index].draft = photo.draft
+                                updated[index].rawPartner = photo.rawPartner
+                                updated[index].error = photo.error
+                            }
                         } else {
-                            existingByPath[photo.url.path] = updated.count
                             updated.append(photo)
                         }
                     }
                     let scope = Set(folderPhotos.map(\.id))
                     updated.removeAll { scope.contains($0.id) && !$0.dirty && !FileManager.default.fileExists(atPath: $0.url.path) }
-                    photos = updated
-                } else { photos.append(contentsOf: result) }
-                if photos.contains(where: \.isRaw) {
-                    let visiblePaths = Set(PhotoFiles.compact(photos.map(\.url)).map(\.path))
-                    photos.removeAll { $0.isRaw && !$0.dirty && !visiblePaths.contains($0.url.path) }
+                } else {
+                    updated.append(contentsOf: result)
                 }
+                if !partners.isEmpty {
+                    for index in updated.indices {
+                        if let raw = partners[updated[index].url.path] { updated[index].rawPartner = raw }
+                    }
+                }
+                let pairedPaths = Set(updated.compactMap { $0.rawPartner?.path })
+                updated.removeAll { $0.isRaw && !$0.dirty && pairedPaths.contains($0.url.path) }
+                photos = updated
                 reconcileCurrentFolder()
                 status = result.isEmpty ? "\(folderPhotos.count) Fotos in der Ansicht" : "\(result.count) Fotos hinzugefügt"
             } catch {

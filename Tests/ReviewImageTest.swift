@@ -77,6 +77,18 @@ typealias UIState<Value> = SwiftUI.State<Value>
         let sidecarRating = String(decoding: try tool.run(["-s3", "-XMP-xmp:Rating", sidecar.path]).0, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
         precondition(sidecarRating == "0", "Sidecar wird auch bei 0 Sternen aktualisiert")
 
+        let raw = jpeg.deletingPathExtension().appendingPathExtension("RAF")
+        try Data().write(to: raw)
+        store.browseFolder(folder)
+        while store.busy { try await Task.sleep(nanoseconds: 25_000_000) }
+        precondition(store.photos.count == 2 && store.photos[0].rawPartner == raw)
+        precondition(store.photos[0].id == first && store.photos[0].draft[.city] == "Bonn")
+        try FileManager.default.removeItem(at: raw)
+        store.refreshFolder()
+        while store.busy { try await Task.sleep(nanoseconds: 25_000_000) }
+        precondition(store.photos[0].rawPartner == nil && store.photos[0].draft[.city] == "Bonn")
+        print("OK: RAF nachträglich verknüpft und entfernt, JPEG-Entwurf erhalten")
+
         let loader = PhotoImageLoader()
         let thumbnail = PhotoImageRequest(url: jpeg, points: 155, scale: 2)
         async let one = loader.load(thumbnail)

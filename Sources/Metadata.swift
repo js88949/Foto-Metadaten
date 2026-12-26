@@ -166,8 +166,6 @@ struct ExifTool {
         return ExifTool(script: root.appendingPathComponent("exiftool"), library: root.appendingPathComponent("lib", isDirectory: true))
     }
 
-    static let supportedExtensions = PhotoFiles.supported
-
     func run(_ arguments: [String]) throws -> (Data, String, Int32) {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
@@ -190,7 +188,28 @@ struct ExifTool {
     }
 
     func read(_ urls: [URL], includeSidecars: Bool = true) throws -> [Photo] {
-        guard !urls.isEmpty else { return [] }
+        // Amortize ExifTool startup while leaving room for the environment,
+        // Perl arguments and the slightly longer XMP paths on macOS.
+        var photos: [Photo] = []
+        photos.reserveCapacity(urls.count)
+        var start = 0
+        var bytes = 0
+        for (index, url) in urls.enumerated() {
+            let size = url.path.utf8.count + 16
+            if index - start == 800 || bytes + size > 96 * 1024 {
+                photos.append(contentsOf: try readBatch(urls[start..<index], includeSidecars: includeSidecars))
+                start = index
+                bytes = 0
+            }
+            bytes += size
+        }
+        if start < urls.count {
+            photos.append(contentsOf: try readBatch(urls[start...], includeSidecars: includeSidecars))
+        }
+        return photos
+    }
+
+    private func readBatch(_ urls: ArraySlice<URL>, includeSidecars: Bool) throws -> [Photo] {
         let arguments = ["-j", "-n", "-DateTimeOriginal", "-Make", "-Model", "-LensModel", "-ISO", "-FNumber", "-ExposureTime", "-FocalLength", "-Title", "-Description", "-Artist", "-Copyright", "-GPSLatitude", "-GPSLongitude", "-Location", "-City", "-State", "-Country", "-XMP-dc:Subject", "-XMP-xmp:Rating", "-Error"]
         let (data, error, status) = try run(arguments + urls.map(\.path))
         guard let rows = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
@@ -202,10 +221,10 @@ struct ExifTool {
         }, uniquingKeysWith: { first, _ in first })
         var sidecarRows: [String: [String: Any]] = [:]
         if includeSidecars {
-            let sidecars = Dictionary(uniqueKeysWithValues: urls.compactMap { url -> (String, URL)? in
+            let sidecars = Dictionary(urls.compactMap { url -> (String, URL)? in
                 guard let sidecar = existingSidecar(for: url) else { return nil }
                 return (url.path, sidecar)
-            })
+            }, uniquingKeysWith: { first, _ in first })
             if !sidecars.isEmpty {
                 let (data, _, _) = try run(["-j", "-n", "-XMP-xmp:Rating", "-XMP-dc:Subject"] + Set(sidecars.values).map(\.path))
                 if let rows = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] {

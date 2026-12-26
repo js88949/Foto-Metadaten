@@ -314,6 +314,22 @@ private struct GalleryTile: View {
     let active: Bool
     let select: () -> Void
     let open: () -> Void
+    @UIState private var pressed = false
+
+    // The grid border encloses the rating controls as well as the photo button.
+    private struct GridButtonStyle: ButtonStyle {
+        @Binding var pressed: Bool
+
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label
+                .onChange(of: configuration.isPressed) { _, value in pressed = value }
+        }
+    }
+
+    private var borderColor: Color {
+        if pressed || active { return .accentColor }
+        return selected ? Color.accentColor.opacity(0.55) : Color.secondary.opacity(0.16)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
@@ -343,7 +359,7 @@ private struct GalleryTile: View {
                     }
                 }.contentShape(Rectangle())
             }
-            .buttonStyle(PhotoButtonStyle())
+            .buttonStyle(GridButtonStyle(pressed: $pressed))
             .simultaneousGesture(TapGesture(count: 2).onEnded { open() })
             .help(photo.url.path)
             .contextMenu {
@@ -356,8 +372,12 @@ private struct GalleryTile: View {
                 onRate: { store.rate($0, for: [photo.id]) }, onFavorite: { store.toggleFavorites(for: [photo.id]) })
         }
         .padding(7)
-        .background(selected ? Color.accentColor.opacity(0.15) : Color.clear, in: RoundedRectangle(cornerRadius: 9))
-        .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(active ? Color.accentColor : selected ? Color.accentColor.opacity(0.55) : Color.secondary.opacity(0.16), lineWidth: active ? 2 : 1))
+        .background(pressed || selected ? Color.accentColor.opacity(0.15) : Color.clear, in: RoundedRectangle(cornerRadius: 9))
+        .overlay {
+            RoundedRectangle(cornerRadius: 9)
+                .strokeBorder(borderColor, lineWidth: pressed || active ? 2 : 1)
+                .allowsHitTesting(false)
+        }
     }
 }
 

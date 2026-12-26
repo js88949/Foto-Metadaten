@@ -242,7 +242,6 @@ struct GalleryView: View {
                     let size = max(preview.size.width, preview.size.height)
                     let request = PhotoImageRequest(url: url, points: size, scale: displayScale, revision: revision, decodeRaw: PhotoFiles.isRaw(url))
                     SynchronizedPhoto(url: url, zoom: $zoom, pan: $pan)
-                        .id(active.id)
                         .help("Doppelklick zum Zoomen, ziehen zum Verschieben")
                         .frame(width: preview.size.width, height: preview.size.height)
                         .simultaneousGesture(TapGesture().onEnded { galleryFocused = true })
@@ -315,6 +314,7 @@ private struct GalleryTile: View {
     let select: () -> Void
     let open: () -> Void
     @UIState private var pressed = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     // The grid border encloses the rating controls as well as the photo button.
     private struct GridButtonStyle: ButtonStyle {
@@ -347,9 +347,11 @@ private struct GalleryTile: View {
                                 .padding(4).background(.black.opacity(0.75), in: Capsule())
                                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading).padding(5)
                         }
-                        if selected {
-                            Image(systemName: "checkmark.circle.fill").font(.title3).foregroundStyle(Color.accentColor).background(.regularMaterial, in: Circle()).padding(5)
-                        }
+                        Image(systemName: "checkmark.circle.fill").font(.title3)
+                            .foregroundStyle(Color.accentColor).background(.regularMaterial, in: Circle()).padding(5)
+                            .opacity(selected ? 1 : 0)
+                            .allowsHitTesting(false)
+                            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: selected)
                     }
                     HStack(spacing: 4) {
                         Text(photo.draft[.filename] + "." + photo.url.pathExtension).font(.caption.weight(.medium)).lineLimit(1)
@@ -372,11 +374,17 @@ private struct GalleryTile: View {
                 onRate: { store.rate($0, for: [photo.id]) }, onFavorite: { store.toggleFavorites(for: [photo.id]) })
         }
         .padding(7)
-        .background(pressed || selected ? Color.accentColor.opacity(0.15) : Color.clear, in: RoundedRectangle(cornerRadius: 9))
+        .background {
+            RoundedRectangle(cornerRadius: 9)
+                .fill(Color.accentColor.opacity(0.15))
+                .opacity(pressed || selected ? 1 : 0)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: pressed || selected)
+        }
         .overlay {
             RoundedRectangle(cornerRadius: 9)
                 .strokeBorder(borderColor, lineWidth: pressed || active ? 2 : 1)
                 .allowsHitTesting(false)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: borderColor)
         }
     }
 }

@@ -105,7 +105,7 @@ struct LocationView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
                         TextField("Ort, Straße oder Sehenswürdigkeit", text: $search.query)
-                            .textFieldStyle(.roundedBorder)
+                            .modifier(InspectorField())
                             .onSubmit { search.search() }
                         Button { search.search() } label: { Image(systemName: "magnifyingglass") }
                             .keyboardShortcut(.return, modifiers: [.command, .shift])
@@ -186,11 +186,13 @@ struct LocationView: View {
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 5) {
                         Text("Breitengrad").font(.caption).foregroundStyle(.secondary)
-                        TextField(store.isMixed(.latitude) ? "Verschiedene Werte" : "50.7753", text: binding(.latitude)).textFieldStyle(.roundedBorder)
+                        TextField(store.isMixed(.latitude) ? "Verschiedene Werte" : "50.7753", text: binding(.latitude))
+                            .modifier(InspectorField()).accessibilityLabel(Field.latitude.label)
                     }
                     VStack(alignment: .leading, spacing: 5) {
                         Text("Längengrad").font(.caption).foregroundStyle(.secondary)
-                        TextField(store.isMixed(.longitude) ? "Verschiedene Werte" : "7.1867", text: binding(.longitude)).textFieldStyle(.roundedBorder)
+                        TextField(store.isMixed(.longitude) ? "Verschiedene Werte" : "7.1867", text: binding(.longitude))
+                            .modifier(InspectorField()).accessibilityLabel(Field.longitude.label)
                     }
                 }
                 if coordinate == nil && (!photo.draft[.latitude].isEmpty || !photo.draft[.longitude].isEmpty) {
@@ -202,7 +204,8 @@ struct LocationView: View {
                 ForEach([Field.place, .city, .region, .country]) { field in
                     VStack(alignment: .leading, spacing: 5) {
                         Text(field.label).font(.caption).foregroundStyle(.secondary)
-                        TextField(store.isMixed(field) ? "Verschiedene Werte" : field.label, text: binding(field)).textFieldStyle(.roundedBorder)
+                        TextField(store.isMixed(field) ? "Verschiedene Werte" : field.label, text: binding(field))
+                            .modifier(InspectorField()).accessibilityLabel(field.label)
                     }
                 }
             }

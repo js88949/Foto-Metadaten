@@ -172,6 +172,8 @@ struct PhotoThumbnail: View {
     let url: URL
     let size: CGFloat
     var decodeRaw = false
+    var crossfade = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.displayScale) private var displayScale
     @Environment(\.photoImageRevision) private var revision
     @UIState private var displayed: LoadedPhotoImage?
@@ -189,13 +191,17 @@ struct PhotoThumbnail: View {
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 7).fill(.quaternary)
-            if let currentImage {
-                Image(decorative: currentImage.image, scale: 1)
+            // Hold the previous frame until the replacement has been decoded.
+            if let image = crossfade ? displayed : currentImage {
+                Image(decorative: image.image, scale: 1)
                     .resizable().aspectRatio(contentMode: .fit)
+                    .id(crossfade ? displayedRequest?.url : nil)
+                    .transition(.opacity)
             } else {
                 Image(systemName: "photo").font(.title2).foregroundStyle(.secondary)
             }
         }
+        .animation(crossfade && !reduceMotion ? .easeInOut(duration: 0.15) : nil, value: displayedRequest?.url)
         .clipShape(RoundedRectangle(cornerRadius: 7))
         .task(id: request) {
             let target = request
@@ -212,7 +218,14 @@ struct PhotoThumbnail: View {
             }
             let result = await loader.load(target)
             guard !Task.isCancelled else { return }
-            if let result { displayed = result; displayedRequest = target }
+            if let result {
+                displayed = result
+                displayedRequest = target
+            } else if currentImage == nil {
+                // A failed decode must never leave another photo under this filename.
+                displayed = nil
+                displayedRequest = nil
+            }
         }
     }
 }

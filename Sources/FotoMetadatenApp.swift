@@ -404,6 +404,34 @@ struct ContentView: View {
     }
 }
 
+/// Keep the outline inside the field so focus never changes the layout.
+struct InspectorField: ViewModifier {
+    @FocusState private var focused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isEnabled) private var enabled
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+        let highlighted = focused && enabled
+        content
+            .textFieldStyle(.plain)
+            .focusEffectDisabled()
+            .focused($focused)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(Color(nsColor: .textBackgroundColor), in: shape)
+            .overlay {
+                shape.strokeBorder(Color.secondary.opacity(0.25), lineWidth: 1)
+                    .overlay {
+                        shape.strokeBorder(Color.accentColor, lineWidth: 1.5)
+                            .opacity(highlighted ? 1 : 0)
+                            .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: highlighted)
+                    }
+                    .allowsHitTesting(false)
+            }
+    }
+}
+
 struct MetadataEditor: View {
     @ObservedObject var store: PhotoStore
     let photo: Photo
@@ -419,7 +447,10 @@ struct MetadataEditor: View {
                 Text(field.label).font(.caption.weight(.medium)).foregroundStyle(.secondary)
                 if photo.draft.changed(from: photo.original, field) { Circle().fill(Color.accentColor).frame(width: 5, height: 5) }
             }
-            TextField(store.isMixed(field) ? "Verschiedene Werte" : field.placeholder, text: binding(field)).textFieldStyle(.roundedBorder).disabled(store.editSelected && field == .filename)
+            TextField(store.isMixed(field) ? "Verschiedene Werte" : field.placeholder, text: binding(field))
+                .modifier(InspectorField())
+                .accessibilityLabel(field.label)
+                .disabled(store.editSelected && field == .filename)
         }
     }
 
@@ -472,7 +503,9 @@ struct MetadataEditor: View {
                 VStack(alignment: .leading, spacing: 5) {
                     Text("Beschreibung").font(.caption.weight(.medium)).foregroundStyle(.secondary)
                     TextEditor(text: binding(.description)).font(.body).frame(minHeight: 68, maxHeight: 120)
-                        .padding(3).overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.quaternary))
+                        .scrollContentBackground(.hidden)
+                        .modifier(InspectorField())
+                        .accessibilityLabel("Beschreibung")
                 }
                 HStack(spacing: 12) { field(.artist); field(.copyright) }
             }

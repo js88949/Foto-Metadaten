@@ -95,7 +95,8 @@ struct SynchronizedPhoto: View {
 
     var body: some View {
         GeometryReader { geometry in
-            PhotoThumbnail(url: url, size: max(geometry.size.width, geometry.size.height) * zoom, decodeRaw: PhotoFiles.isRaw(url))
+            PhotoThumbnail(url: url, size: max(geometry.size.width, geometry.size.height) * zoom,
+                           decodeRaw: PhotoFiles.isRaw(url), crossfade: true)
                 .frame(width: geometry.size.width, height: geometry.size.height)
                 .scaleEffect(zoom)
                 .offset(x: pan.width * geometry.size.width, y: pan.height * geometry.size.height)
@@ -125,6 +126,10 @@ struct SynchronizedPhoto: View {
                     zoom = min(4, max(1, (zoomStart ?? zoom) * value.magnification))
                 }.onEnded { _ in zoomStart = nil })
         }.clipShape(RoundedRectangle(cornerRadius: 7))
+        .onChange(of: url) { _, _ in
+            dragStart = nil
+            zoomStart = nil
+        }
         .onChange(of: zoom) { _, value in
             let limit = (value - 1) / 2
             pan = CGSize(width: min(limit, max(-limit, pan.width)), height: min(limit, max(-limit, pan.height)))

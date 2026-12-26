@@ -70,8 +70,8 @@ struct ContentView: View {
     @UIState private var inspectorVisible = true
     @UIState private var query = ""
     @UIState private var sort = GallerySort.filename
-    @UIState private var minRating = 0
-    @UIState private var favoritesOnly = false
+    @UIState private var descending = false
+    @UIState private var filters = GalleryFilters()
     @UIState private var targetIDs: [UUID] = []
     @UIState private var galleryCache = GalleryCache()
     @UIState private var rankOrder = false
@@ -79,7 +79,7 @@ struct ContentView: View {
     private var gallery: GallerySnapshot {
         let key = GalleryQuery(folder: store.activeFolder?.path, recursive: store.includeSubfolders,
                                term: query.trimmingCharacters(in: .whitespacesAndNewlines), sort: sort,
-                               minRating: minRating, favoritesOnly: favoritesOnly, finalists: store.finalRound?.members,
+                               descending: descending, filters: filters, finalists: store.finalRound?.members,
                                rankings: rankOrder ? store.finalRound?.scores : nil)
         return galleryCache.snapshot(for: key, revision: store.photoRevision, source: store.photos)
     }
@@ -171,7 +171,11 @@ struct ContentView: View {
             rankOrder = false
             store.reconcileSelection(order: gallery.order)
         }
-        .onChange(of: store.activeFolder) { _, _ in query = ""; showCompare = false }
+        .onChange(of: store.activeFolder) { _, _ in
+            query = ""
+            filters.values.removeAll()
+            showCompare = false
+        }
         .onDrop(of: [UTType.fileURL.identifier], isTargeted: $dropTarget) { providers in
             guard !store.busy, !showCompare else { return false }
             let group = DispatchGroup()
@@ -312,22 +316,62 @@ struct ContentView: View {
                 HStack(spacing: 7) {
                     TextField("Dateiname suchen", text: $query).textFieldStyle(.roundedBorder)
                     Menu {
-                        Picker("Sortieren", selection: $sort) { ForEach(GallerySort.allCases) { Text($0.rawValue).tag($0) } }
-                        Divider()
-                        Picker("Mindestbewertung", selection: $minRating) {
-                            Text("Alle Bewertungen").tag(0)
-                            ForEach(1...5, id: \.self) { Text("Mindestens \($0) Sterne").tag($0) }
+                        Picker("Sortieren", selection: $sort) {
+                            ForEach(GallerySort.allCases) { Text($0.rawValue).tag($0) }
                         }
-                        Toggle("Nur Favoriten", isOn: $favoritesOnly)
                     } label: {
-                        Label("Filter", systemImage: minRating > 0 || favoritesOnly ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+                        Text(sort.rawValue)
                     }.fixedSize()
-                    if minRating > 0 || favoritesOnly {
-                        Button { minRating = 0; favoritesOnly = false } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.borderless).help("Filter zurücksetzen")
+                    .onChange(of: sort) { _, sort in descending = sort == .rating }
+                    Button { descending.toggle() } label: {
+                        Image(systemName: descending ? "arrow.down" : "arrow.up")
+                    }
+                    .help(descending ? "Absteigend sortiert. Aufsteigend sortieren" : "Aufsteigend sortiert. Absteigend sortieren")
+                    .accessibilityLabel(descending ? "Absteigend sortiert" : "Aufsteigend sortiert")
+                    filterMenu
+                    if filters != GalleryFilters() {
+                        Button { filters = GalleryFilters() } label: { Image(systemName: "xmark.circle.fill") }
+                            .buttonStyle(.borderless).help("Filter zurücksetzen")
                     }
                 }
             }
         }.padding(11).background(.bar)
+    }
+
+    private var filterMenu: some View {
+        Menu {
+            Picker("Bewertung", selection: $filters.rating) {
+                Text("Alle Bewertungen").tag(GalleryRating.all)
+                Text("Ohne Sterne").tag(GalleryRating.unrated)
+                ForEach(1...5, id: \.self) { stars in
+                    Text("Genau \(stars) Sterne").tag(GalleryRating.exact(stars))
+                }
+                ForEach(1...4, id: \.self) { stars in
+                    Text("Mindestens \(stars) Sterne").tag(GalleryRating.minimum(stars))
+                }
+            }
+            Toggle("Nur Favoriten", isOn: $filters.favoritesOnly)
+            Divider()
+            Picker("Dateiformat", selection: $filters.format) {
+                ForEach(GalleryFormat.allCases) { Text($0.rawValue).tag($0) }
+            }
+            ForEach(GalleryFilters.equipment) { field in
+                let options = galleryCache.options(for: field)
+                Picker(field.label, selection: equipmentFilter(field)) {
+                    Text("Alle").tag("")
+                    ForEach(options, id: \.self) { Text($0).tag($0) }
+                }.disabled(options.isEmpty && filters.values[field] == nil)
+            }
+            Divider()
+            Toggle("Ohne Standort", isOn: $filters.missingLocation)
+            Toggle("Ohne Aufnahmedatum", isOn: $filters.missingDate)
+        } label: {
+            Label("Filter", systemImage: filters == GalleryFilters() ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
+        }.fixedSize()
+    }
+
+    private func equipmentFilter(_ field: Field) -> Binding<String> {
+        Binding(get: { filters.values[field] ?? "" }, set: { filters.values[field] = $0.isEmpty ? nil : $0 })
     }
 
     private var inspector: some View {

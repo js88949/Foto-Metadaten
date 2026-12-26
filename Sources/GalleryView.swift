@@ -61,6 +61,7 @@ struct GalleryView: View {
     @UIState private var pan = CGSize.zero
     @UIState private var thumbnailSize = 155.0
     @UIState private var clickedID: UUID?
+    @UIState private var selectionOnLeavingGrid: UUID?
     @FocusState private var galleryFocused: Bool
     @Environment(\.displayScale) private var displayScale
     @Environment(\.photoImageRevision) private var revision
@@ -144,9 +145,17 @@ struct GalleryView: View {
                 if photos.isEmpty {
                     emptyGallery
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if mode == .grid {
-                    grid
-                } else { singleView }
+                } else {
+                    // Keep the scroll view mounted so returning restores the exact viewport.
+                    ZStack {
+                        grid
+                            .opacity(mode == .grid ? 1 : 0)
+                            .allowsHitTesting(mode == .grid)
+                            .accessibilityHidden(mode != .grid)
+                            .disabled(mode != .grid)
+                        if mode == .single { singleView }
+                    }
+                }
                 Divider()
                 HStack(spacing: 12) {
                     Text("\(photos.count) Fotos · \(store.selectedIDs.count) ausgewählt").font(.caption.monospacedDigit())
@@ -211,7 +220,17 @@ struct GalleryView: View {
                     }
                 }.padding(12)
             }
-            .onChange(of: store.selection) { _, id in revealSelection(id, in: reader) }
+            .onChange(of: store.selection) { _, id in
+                if mode == .grid { revealSelection(id, in: reader) }
+            }
+            .onChange(of: mode) { _, mode in
+                if mode == .single {
+                    selectionOnLeavingGrid = store.selection
+                } else if let id = store.selection, id != selectionOnLeavingGrid {
+                    // The filmstrip may have moved to another part of the folder.
+                    reader.scrollTo(id)
+                }
+            }
         }
     }
 

@@ -6,7 +6,9 @@ Eine native macOS-App zum Sichten, Vergleichen und Bearbeiten von Fotos und ihre
 
 - Ordnerbrowser mit Bildraster und Einzelbildansicht mit Filmstreifen.
 - Mit **Aktualisieren** neben dem Ordnernamen oder **⌘R** den geöffneten Ordner neu einlesen. Neue Bilder erscheinen in der Galerie. Die Option **Unterordner einbeziehen** gilt auch beim Aktualisieren.
-- Mehrfachauswahl mit Shift und Cmd, Suche, Sortierung und Bewertungsfilter.
+- Mehrfachauswahl mit Shift und Cmd, Dateinamensuche und Sortierung nach Dateiname, Aufnahmedatum oder Bewertung. Der Pfeil neben der Sortierung wechselt zwischen aufsteigend und absteigend.
+- Kombinierbare Filter für Sterne, Favoriten, Dateiformat, Kamera, Objektiv, Film sowie fehlenden Standort oder fehlendes Aufnahmedatum.
+- Beim Wechsel zwischen Raster und Einzelbild bleibt die Scrollposition erhalten. Nach dem Wechsel zu einem anderen Foto im Filmstreifen zeigt das Raster dessen Position.
 - Vergleich von zwei bis vier Fotos mit synchronisiertem Zoom und Bildausschnitt.
 - Standortsuche über Apple Karten, manuelles Setzen eines Pins und Übertragung auf die Auswahl.
 - Bearbeitung von Aufnahmedatum, Kameradaten, Film, Objektiv, Beschreibung und Dateinamen.

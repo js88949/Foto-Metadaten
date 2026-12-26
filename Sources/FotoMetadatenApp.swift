@@ -76,18 +76,20 @@ struct ContentView: View {
     @UIState private var galleryCache = GalleryCache()
     @UIState private var rankOrder = false
 
-    private var visiblePhotos: [Photo] {
+    private var gallery: GallerySnapshot {
         let key = GalleryQuery(folder: store.activeFolder?.path, recursive: store.includeSubfolders,
                                term: query.trimmingCharacters(in: .whitespacesAndNewlines), sort: sort,
                                minRating: minRating, favoritesOnly: favoritesOnly, finalists: store.finalRound?.members,
                                rankings: rankOrder ? store.finalRound?.scores : nil)
-        return galleryCache.photos(for: key, revision: store.photoRevision, source: store.photos)
+        return galleryCache.snapshot(for: key, revision: store.photoRevision, source: store.photos)
     }
 
-    private var selectedInOrder: [Photo] { visiblePhotos.filter { store.selectedIDs.contains($0.id) } }
-    private var selectionRating: Int {
-        let values = Set(selectedInOrder.map { store.displayedRating($0) })
-        return values.count == 1 ? values.first ?? 0 : 0
+    private var visiblePhotos: [Photo] { gallery.photos }
+    private var selectedInOrder: [Photo] { gallery.selected(store.selectedIDs) }
+    private func selectionRating(_ photos: [Photo]) -> Int {
+        guard let first = photos.first else { return 0 }
+        let rating = store.displayedRating(first)
+        return photos.allSatisfy { store.displayedRating($0) == rating } ? rating : 0
     }
 
     var body: some View {
@@ -111,7 +113,7 @@ struct ContentView: View {
                                 VStack(spacing: 0) {
                                     galleryHeader.fixedSize(horizontal: false, vertical: true)
                                     Divider()
-                                    GalleryView(store: store, photos: visiblePhotos, mode: $mode)
+                                    GalleryView(store: store, gallery: gallery, mode: $mode)
                                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                                 }
                                 .frame(minWidth: 365, idealWidth: 640)
@@ -137,7 +139,7 @@ struct ContentView: View {
                 if showCompare {
                     ComparisonView(store: store, ids: targetIDs) {
                         showCompare = false
-                        store.reconcileSelection(order: visiblePhotos.map(\.id))
+                        store.reconcileSelection(order: gallery.order)
                     }
                     .background(.background)
                 }
@@ -164,10 +166,10 @@ struct ContentView: View {
         }
         .environment(\.photoImageRevision, store.imageRevision)
         .toolbarRole(.editor)
-        .onChange(of: visiblePhotos.map(\.id)) { _, order in if !showCompare { store.reconcileSelection(order: order) } }
+        .onChange(of: gallery.order) { _, order in if !showCompare { store.reconcileSelection(order: order) } }
         .onChange(of: store.finalRound?.members) { _, _ in
             rankOrder = false
-            store.reconcileSelection(order: visiblePhotos.map(\.id))
+            store.reconcileSelection(order: gallery.order)
         }
         .onChange(of: store.activeFolder) { _, _ in query = ""; showCompare = false }
         .onDrop(of: [UTType.fileURL.identifier], isTargeted: $dropTarget) { providers in
@@ -209,10 +211,11 @@ struct ContentView: View {
     }
 
     private var actionBar: some View {
-        VStack(spacing: 6) {
+        let selected = selectedInOrder
+        return VStack(spacing: 6) {
             HStack(spacing: 10) {
                 Text("\(store.selectedIDs.count) ausgewählt").font(.callout.weight(.medium).monospacedDigit())
-                RatingButtons(rating: selectionRating, favorite: !selectedInOrder.isEmpty && selectedInOrder.allSatisfy { $0.draft.isFavorite },
+                RatingButtons(rating: selectionRating(selected), favorite: !selected.isEmpty && selected.allSatisfy { $0.draft.isFavorite },
                     final: store.finalRound != nil, onRate: { store.rate($0, for: store.selectedIDs) }, onFavorite: { store.toggleFavorites(for: store.selectedIDs) })
                     .disabled(store.selectedIDs.isEmpty || store.busy)
                     .help("Bewertung und Favorit für die ausgewählten Fotos")
@@ -238,7 +241,7 @@ struct ContentView: View {
                 } label: { Label("Dateien", systemImage: "folder") }
                     .fixedSize().disabled(store.busy)
                 Button { targetIDs = selectedInOrder.map(\.id); showRename = true } label: { Label("Umbenennen", systemImage: "textformat.123") }
-                    .disabled(store.selectedIDs.isEmpty || store.busy || selectedInOrder.contains { !$0.canRename })
+                    .disabled(store.selectedIDs.isEmpty || store.busy || selected.contains { !$0.canRename })
                 Spacer(minLength: 4)
                 Button { store.requestSaveSelection() } label: { Label("Auswahl speichern", systemImage: "checkmark") }
                     .buttonStyle(.borderedProminent).disabled(store.selectedDirtyCount == 0 || store.busy)

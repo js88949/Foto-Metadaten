@@ -46,6 +46,23 @@ struct GalleryQuery: Equatable {
     }
 }
 
+/// The order and lookup belong to the displayed gallery, including its filters.
+struct GallerySnapshot {
+    let photos: [Photo]
+    let order: [UUID]
+    let positions: [UUID: Int]
+
+    init(_ photos: [Photo]) {
+        self.photos = photos
+        order = photos.map(\.id)
+        positions = Dictionary(uniqueKeysWithValues: order.enumerated().map { ($0.element, $0.offset) })
+    }
+
+    func selected(_ ids: Set<UUID>) -> [Photo] {
+        ids.compactMap { positions[$0] }.sorted().map { photos[$0] }
+    }
+}
+
 /// Keep the sorted indices when only the displayed metadata changes, including
 /// the completion of a background save. Selection alone needs no new work.
 final class GalleryCache {
@@ -53,9 +70,9 @@ final class GalleryCache {
     private var revision = -1
     private var previous: [Photo] = []
     private var indices: [Int] = []
-    private var result: [Photo] = []
+    private var result = GallerySnapshot([])
 
-    func photos(for key: GalleryQuery, revision: Int, source: [Photo]) -> [Photo] {
+    func snapshot(for key: GalleryQuery, revision: Int, source: [Photo]) -> GallerySnapshot {
         if query == key && self.revision == revision { return result }
         if query != key || previous.count != source.count || !zip(previous, source).allSatisfy({ key.samePosition($0.0, $0.1) }) {
             indices = source.indices.filter { key.matches(source[$0]) }
@@ -64,7 +81,7 @@ final class GalleryCache {
         query = key
         self.revision = revision
         previous = source
-        result = indices.map { source[$0] }
+        result = GallerySnapshot(indices.map { source[$0] })
         return result
     }
 }

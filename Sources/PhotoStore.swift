@@ -16,7 +16,22 @@ private struct PasteChange {
 }
 
 @MainActor final class PhotoStore: ObservableObject {
-    @Published var photos: [Photo] = [] { didSet { photoRevision &+= 1 } }
+    @Published var photos: [Photo] = [] {
+        didSet {
+            photoRevision &+= 1
+            cachedIndices = nil
+            cachedDirtyCount = nil
+        }
+    }
+    private var cachedIndices: [UUID: Int]?
+    private var cachedDirtyCount: Int?
+
+    private var indicesByID: [UUID: Int] {
+        if let cachedIndices { return cachedIndices }
+        let indices = Dictionary(uniqueKeysWithValues: photos.enumerated().map { ($0.element.id, $0.offset) })
+        cachedIndices = indices
+        return indices
+    }
     private(set) var photoRevision = 0
     @Published private(set) var imageRevision = 0
     @Published private(set) var reviewSaving = false
@@ -88,7 +103,9 @@ private struct PasteChange {
         }
     }
     var selectedIDs: Set<UUID> { gallerySelection.ids }
-    var selectedPhotos: [Photo] { photos.filter { selectedIDs.contains($0.id) } }
+    var selectedPhotos: [Photo] {
+        selectedIDs.compactMap { indicesByID[$0] }.sorted().map { photos[$0] }
+    }
     var selectedDirtyCount: Int { selectedPhotos.filter(\.dirty).count }
     var folderPhotos: [Photo] {
         guard let activeFolder else { return photos }
@@ -100,7 +117,9 @@ private struct PasteChange {
     }
 
     func selectPhoto(_ id: UUID, order: [UUID], extending: Bool = false, toggling: Bool = false) {
-        gallerySelection.select(id, in: order, extending: extending, toggling: toggling)
+        var next = gallerySelection
+        next.select(id, in: order, extending: extending, toggling: toggling)
+        if next != gallerySelection { gallerySelection = next }
     }
     func selectAll(order: [UUID]) { gallerySelection.selectAll(in: order) }
     func reconcileSelection(order: [UUID]) { gallerySelection.reconcile(with: order, selectFirst: true) }
@@ -112,8 +131,16 @@ private struct PasteChange {
 
     var canUndoPaste: Bool { !lastPaste.isEmpty }
 
-    var current: Photo? { photos.first { $0.id == selection } }
-    var dirtyCount: Int { photos.filter(\.dirty).count }
+    var current: Photo? {
+        guard let selection, let index = indicesByID[selection] else { return nil }
+        return photos[index]
+    }
+    var dirtyCount: Int {
+        if let cachedDirtyCount { return cachedDirtyCount }
+        let count = photos.reduce(0) { $0 + ($1.dirty ? 1 : 0) }
+        cachedDirtyCount = count
+        return count
+    }
 
     func update(_ id: UUID, _ field: Field, _ value: String) {
         guard let index = photos.firstIndex(where: { $0.id == id }) else { return }
@@ -135,7 +162,8 @@ private struct PasteChange {
 
     func inspectorValue(_ id: UUID, _ field: Field) -> String {
         if isMixed(field) { return "" }
-        return photos.first(where: { $0.id == id })?.draft[field] ?? ""
+        guard let index = indicesByID[id] else { return "" }
+        return photos[index].draft[field]
     }
 
     func isMixed(_ field: Field) -> Bool {

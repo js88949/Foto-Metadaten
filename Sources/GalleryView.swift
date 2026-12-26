@@ -40,25 +40,46 @@ struct RatingButtons: View {
     }
 }
 
+/// Give feedback on mouse-down, while keeping normal button activation on release.
+private struct PhotoButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .overlay {
+                RoundedRectangle(cornerRadius: 6)
+                    .strokeBorder(configuration.isPressed ? Color.accentColor : Color.clear, lineWidth: 2)
+                    .allowsHitTesting(false)
+            }
+    }
+}
+
 struct GalleryView: View {
     @ObservedObject var store: PhotoStore
-    let photos: [Photo]
+    let gallery: GallerySnapshot
     @Binding var mode: GalleryMode
     @UIState private var showRaw = false
     @UIState private var zoom = 1.0
     @UIState private var pan = CGSize.zero
     @UIState private var thumbnailSize = 155.0
+    @UIState private var clickedID: UUID?
     @FocusState private var galleryFocused: Bool
     @Environment(\.displayScale) private var displayScale
     @Environment(\.photoImageRevision) private var revision
 
-    private var order: [UUID] { photos.map(\.id) }
+    private var photos: [Photo] { gallery.photos }
+    private var order: [UUID] { gallery.order }
     private var active: Photo? { store.current }
 
     private func select(_ id: UUID) {
         let flags = NSApp.currentEvent?.modifierFlags ?? []
+        clickedID = id
         store.selectPhoto(id, order: order, extending: flags.contains(.shift), toggling: flags.contains(.command))
         galleryFocused = true
+    }
+
+    private func revealSelection(_ id: UUID?, in reader: ScrollViewProxy, anchor: UnitPoint? = nil) {
+        defer { clickedID = nil }
+        // A clicked photo is already visible. Only navigation should move the viewport.
+        if let id, id != clickedID { reader.scrollTo(id, anchor: anchor) }
     }
 
     private func keyAction(_ key: KeyPress, columns: Int) -> KeyPress.Result {
@@ -110,8 +131,9 @@ struct GalleryView: View {
         default: return .ignored
         }
         guard !order.isEmpty else { return .ignored }
-        let index = active.flatMap { order.firstIndex(of: $0.id) } ?? 0
+        let index = active.flatMap { gallery.positions[$0.id] } ?? 0
         let next = max(0, min(order.count - 1, index + offset))
+        clickedID = nil
         store.selectPhoto(order[next], order: order, extending: key.modifiers.contains(.shift), toggling: key.modifiers.contains(.command))
         return .handled
     }
@@ -178,13 +200,18 @@ struct GalleryView: View {
             ScrollView {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: thumbnailSize), spacing: 10)], spacing: 10) {
                     ForEach(photos) { photo in
-                        GalleryTile(store: store, photo: photo, score: store.finalRound == nil ? nil : store.displayedRating(photo), thumbnailSize: thumbnailSize, selected: store.selectedIDs.contains(photo.id), active: store.selection == photo.id, select: { select(photo.id) })
-                            .onTapGesture(count: 2) { store.selectPhoto(photo.id, order: order); mode = .single; galleryFocused = true }
-                            .id(photo.id)
+                        GalleryTile(store: store, photo: photo, score: store.finalRound == nil ? nil : store.displayedRating(photo),
+                                    thumbnailSize: thumbnailSize, selected: store.selectedIDs.contains(photo.id),
+                                    active: store.selection == photo.id, select: { select(photo.id) }) {
+                            store.selectPhoto(photo.id, order: order)
+                            mode = .single
+                            galleryFocused = true
+                        }
+                        .id(photo.id)
                     }
                 }.padding(12)
             }
-            .onChange(of: store.selection) { _, id in if let id { reader.scrollTo(id) } }
+            .onChange(of: store.selection) { _, id in revealSelection(id, in: reader) }
         }
     }
 
@@ -222,7 +249,7 @@ struct GalleryView: View {
                         .task(id: request, priority: .utility) {
                             // Once the user pauses, prepare the neighboring images.
                             do { try await Task.sleep(nanoseconds: 250_000_000) } catch { return }
-                            guard let index = photos.firstIndex(where: { $0.id == active.id }) else { return }
+                            guard let index = gallery.positions[active.id] else { return }
                             for neighbor in [index + 1, index - 1] where photos.indices.contains(neighbor) {
                                 guard !Task.isCancelled else { return }
                                 _ = await PhotoImageLoader.shared.load(PhotoImageRequest(url: photos[neighbor].url, points: size, scale: displayScale, revision: revision))
@@ -232,7 +259,7 @@ struct GalleryView: View {
                 HStack {
                     Spacer()
                     Button { navigate(-1) } label: { Image(systemName: "chevron.left") }.disabled(order.first == active.id)
-                    Text("\((order.firstIndex(of: active.id) ?? 0) + 1) / \(order.count)").font(.caption.monospacedDigit())
+                    Text("\((gallery.positions[active.id] ?? 0) + 1) / \(order.count)").font(.caption.monospacedDigit())
                     Button { navigate(1) } label: { Image(systemName: "chevron.right") }.disabled(order.last == active.id)
                     Spacer()
                     Button("Einpassen") { zoom = 1; pan = .zero }.disabled(zoom == 1)
@@ -260,18 +287,19 @@ struct GalleryView: View {
                                     }.font(.caption2).frame(height: 12)
                                 }.padding(4).frame(width: 112).background(store.selectedIDs.contains(photo.id) ? Color.accentColor.opacity(0.17) : Color.clear, in: RoundedRectangle(cornerRadius: 6))
                                     .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(store.selection == photo.id ? Color.accentColor : Color.clear, lineWidth: 2))
-                            }.buttonStyle(.plain).id(photo.id)
+                            }.buttonStyle(PhotoButtonStyle()).id(photo.id)
                         }
                     }.padding(8)
                 }.frame(height: 128)
-                .onChange(of: store.selection) { _, id in if let id { reader.scrollTo(id, anchor: .center) } }
+                .onChange(of: store.selection) { _, id in revealSelection(id, in: reader, anchor: .center) }
                 .onAppear { if let id = store.selection { reader.scrollTo(id, anchor: .center) } }
             }
         }
     }
 
     private func navigate(_ offset: Int) {
-        guard let id = active?.id, let index = order.firstIndex(of: id), order.indices.contains(index + offset) else { return }
+        guard let id = active?.id, let index = gallery.positions[id], order.indices.contains(index + offset) else { return }
+        clickedID = nil
         store.selectPhoto(order[index + offset], order: order)
         galleryFocused = true
     }
@@ -285,6 +313,7 @@ private struct GalleryTile: View {
     let selected: Bool
     let active: Bool
     let select: () -> Void
+    let open: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
@@ -313,7 +342,10 @@ private struct GalleryTile: View {
                         else if photo.dirty { Circle().fill(Color.accentColor).frame(width: 6, height: 6).help("Ungespeichert") }
                     }
                 }.contentShape(Rectangle())
-            }.buttonStyle(.plain).help(photo.url.path)
+            }
+            .buttonStyle(PhotoButtonStyle())
+            .simultaneousGesture(TapGesture(count: 2).onEnded { open() })
+            .help(photo.url.path)
             .contextMenu {
                 let targets = selected ? store.selectedPhotos.map(\.url) : [photo.url]
                 Button("Kopieren") { store.copyFiles(targets) }

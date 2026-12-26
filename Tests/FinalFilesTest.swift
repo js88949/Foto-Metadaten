@@ -72,16 +72,19 @@ import Foundation
         ]
         let query = GalleryQuery(folder: nil, recursive: false, term: "", sort: .rating,
                                  minRating: 4, favoritesOnly: false, finalists: nil, rankings: nil)
-        precondition(cache.photos(for: query, revision: 1, source: photos).map(\.id) == [a, b])
+        precondition(cache.snapshot(for: query, revision: 1, source: photos).order == [a, b])
         photos[1].draft[.rating] = "5"
-        precondition(cache.photos(for: query, revision: 2, source: photos).map(\.id) == [b, a])
+        precondition(cache.snapshot(for: query, revision: 2, source: photos).order == [b, a])
         photos[0].draft[.rating] = "2"
-        precondition(cache.photos(for: query, revision: 3, source: photos).map(\.id) == [b])
+        precondition(cache.snapshot(for: query, revision: 3, source: photos).order == [b])
         photos[1].error = "Test"
-        precondition(cache.photos(for: query, revision: 4, source: photos).first?.error == "Test")
+        precondition(cache.snapshot(for: query, revision: 4, source: photos).photos.first?.error == "Test")
         let ranked = GalleryQuery(folder: nil, recursive: false, term: "", sort: .rating,
                                   minRating: 4, favoritesOnly: false, finalists: [a, b], rankings: [a: 5, b: 2])
-        precondition(cache.photos(for: ranked, revision: 4, source: photos).map(\.id) == [a, b])
+        precondition(cache.snapshot(for: ranked, revision: 4, source: photos).order == [a, b])
+        let snapshot = cache.snapshot(for: query, revision: 5, source: photos)
+        precondition(snapshot.selected([a, b]).map(\.id) == [b])
+        precondition(snapshot.positions[b] == 0 && snapshot.positions[a] == nil)
         print("Finalrunde, Dateiaktionen und Galerie erfolgreich geprüft.")
     }
 }
